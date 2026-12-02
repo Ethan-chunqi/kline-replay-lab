@@ -1,4 +1,4 @@
-import { attachDrawings } from './drawing-layer.js?v=20261202draw';
+import { attachDrawings } from './drawing-layer.js?v=20261202mid';
 import {
   CandlestickSeries,
   ColorType,

@@ -9,22 +9,10 @@ const fibLevels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const directions = { arrowUp: [0, -1], arrowDown: [0, 1], arrowLeft: [-1, 0], arrowRight: [1, 0] };
 const interpolate = (a, b, t) => ({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
 
-export function drawingColor(line, palette) {
+export function drawingColor(line, palette, shape) {
   if (line.type === 'rectangle') return palette.level;
-  if (line.type === 'trend') {
-    const [a, b] = line.points || [];
-    if (b?.price > a?.price) return palette.up;
-    if (b?.price < a?.price) return palette.down;
-    return palette.axis;
-  }
+  if (line.type === 'trend') return palette[shape?.trendDirection ?? 'axis'];
   return /^#[0-9a-f]{6}$/i.test(line.color) ? line.color : palette.drawing;
-}
-
-function trendPercent(a, b) {
-  if (!a.price) return '涨跌幅 —';
-  const delta = b.price - a.price;
-  const magnitude = (Math.abs(delta / a.price) * 100).toFixed(2);
-  return (delta > 0 ? '+' : delta < 0 ? '−' : '') + magnitude + '%';
 }
 
 // The caller supplies only the displayed chart bars revealed so far. Never read
@@ -66,6 +54,7 @@ export function nearestOnSegment(x, y, [a, b]) {
 
 export function drawingShape(line, points, pane, precision, bars, measureText) {
   const paths = [], labels = [], fills = [];
+  let trendDirection = 'axis';
   const handles = points.map((p, i) => ({ ...p, timeIndex: i, priceIndex: i }));
   const [a, b, c] = points;
   const { type } = line;
@@ -119,7 +108,17 @@ export function drawingShape(line, points, pane, precision, bars, measureText) {
           }
         }
         const mid = interpolate(...segment, 0.5);
-        caption([trendPercent(a, b)], mid.x, mid.y - 8, true);
+        const [left, right] = a.x <= b.x ? [a, b] : [b, a];
+        let percent = '涨跌幅 —';
+        if (left.x < right.x) {
+          const delta = right.price - left.price;
+          trendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'axis';
+          if (left.price !== 0) {
+            const sign = delta > 0 ? '+' : delta < 0 ? '−' : '';
+            percent = sign + (Math.abs(delta / left.price) * 100).toFixed(2) + '%';
+          }
+        }
+        caption([percent], mid.x, mid.y - 8, true);
         break;
       }
       case 'extended': path(a, b, -Infinity, Infinity); break;
@@ -189,7 +188,7 @@ export function drawingShape(line, points, pane, precision, bars, measureText) {
         if (type === 'infoLine') label(interpolate(a, b, 0.5), measurement(a, b, precision), 3);
     }
   }
-  return { paths, handles, labels, fills };
+  return { paths, handles, labels, fills, trendDirection };
 }
 
 function measurement(a, b, precision) {

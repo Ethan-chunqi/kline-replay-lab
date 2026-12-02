@@ -21,12 +21,12 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261202draw';
+import { createTradingChart } from './chart.js?v=20261202mid';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202draw';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202mid';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261124';
-import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202draw';
+import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202mid';
 import { renderExposure } from './exposure-display.js';
 import { renderTradeHistory } from './trade-history-view.js?v=20261124live2';
 

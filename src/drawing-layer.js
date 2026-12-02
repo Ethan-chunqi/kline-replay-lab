@@ -1,4 +1,4 @@
-import { anchorCounts, drawingColor, drawingShape, nearestOnSegment } from './drawing-geometry.js?v=20261202draw';
+import { anchorCounts, drawingColor, drawingShape, nearestOnSegment } from './drawing-geometry.js?v=20261202mid';
 
 const patterns = { solid: [], dashed: [7, 5], dotted: [1, 4] };
 const textFont = '12px system-ui, sans-serif';
@@ -20,9 +20,9 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     callbacks.onDrawingChange?.(lastSaved);
   }
 
-  function style(line) {
+  function style(line, shape) {
     return {
-      color: drawingColor(line, palette()),
+      color: drawingColor(line, palette(), shape),
       width: Number.isInteger(line.width) && line.width >= 1 && line.width <= 5 ? line.width : 2,
       pattern: Object.hasOwn(patterns, line.pattern) ? line.pattern : (line.type === 'horizontal' ? 'dashed' : 'solid'),
     };
@@ -91,20 +91,37 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
   function labelBox(label) {
     return { x: label.x - 2, y: label.y - 12, width: metrics.measureText(label.text).width + 5, height: 16 };
   }
+  function midpoint(shape) {
+    const [a, b] = shape.handles;
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
   function hitAt(x, y, radius = 7) {
     const pane = chart.paneSize(0);
     let best = null;
     for (let index = items.length - 1; index >= 0; index--) {
-      if (items[index].type !== 'trend' && items[index].type !== 'rectangle') continue;
-      const shape = geometry(items[index], pane);
+      const line = items[index];
+      if (line.type !== 'trend' && line.type !== 'rectangle') continue;
+      const shape = geometry(line, pane);
       if (!shape) continue;
+      if (line.type === 'trend') {
+        if (shape.handles.length < 2) continue;
+        const [a, b] = shape.handles, center = midpoint(shape);
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        const distance = Math.hypot(x - center.x, y - center.y);
+        if (distance <= Math.min(radius + 2, length / 4)) {
+          if (!best || distance < best.distance) best = { index, midpoint: true, x, y, distance };
+          continue;
+        }
+        // Unselected endpoints, arrowheads and captions never interrupt a new stroke.
+        if (index !== selected) continue;
+      }
       const handle = shape.handles.find((h) => Math.hypot(x - h.x, y - h.y) <= radius + 1);
       if (handle) {
         const hit = { index, handle, x, y, distance: 0 };
         if (index === selected) return hit;
         if (!best || best.distance > 0) best = hit;
       }
-      for (const label of shape.labels) {
+      for (const label of line.type === 'rectangle' ? shape.labels : []) {
         const box = labelBox(label);
         if (x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height)
           return { index, x, y, distance: 0 };
@@ -118,6 +135,11 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     return best;
   }
   function editorAnchor(shape, pane) {
+    if (items[selected]?.type === 'trend' && shape.handles.length >= 2) {
+      const p = midpoint(shape);
+      if (p.x < 0 || p.y < 0 || p.x > pane.width || p.y > pane.height) return null;
+      return { x: Math.round(p.x), y: Math.round(p.y), width: pane.width, height: pane.height };
+    }
     const index = anchorHit && pointIndex(anchorHit);
     const x = index == null ? null : xAt(index);
     const y = anchorHit && priceSeries.priceToCoordinate(anchorHit.price);
@@ -132,7 +154,7 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     return { x: Math.round(p.x), y: Math.round(p.y), width: pane.width, height: pane.height };
   }
   function paint(ctx, line, shape, showHandles, preview) {
-    const { color, width, pattern } = style(line);
+    const { color, width, pattern } = style(line, shape);
     ctx.save();
     ctx.lineWidth = width;
     ctx.lineCap = 'round';
@@ -209,7 +231,7 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     hitTest(x, y) {
       const hit = !draft && !press && !edit && !touches.size && hitAt(x, y);
       return hit ? { externalId: 'drawing-' + hit.index, zOrder: 'top', distance: hit.distance,
-        cursorStyle: hit.handle ? 'crosshair' : 'move' } : null;
+        cursorStyle: hit.midpoint ? 'pointer' : hit.handle ? 'crosshair' : 'move' } : null;
     },
   });
 
@@ -328,12 +350,13 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     event.preventDefault();
     const slop = touch ? 4 : 2;
     const hit = !pan && !draft && hitAt(pos.x, pos.y, touch ? 12 : 6);
-    if (hit) {
+    if (hit && !hit.midpoint) {
       select(hit.index, hit);
       edit = { ...hit, id: event.pointerId, original: structuredClone(items[hit.index]), moved: false, slop };
     } else {
       if (!pan) select(-1);
       press = { ...pos, id: event.pointerId, touch, slop, moved: false, pan,
+        midpointIndex: hit?.midpoint ? hit.index : null,
         navigate: pan ? startPan() : null, startPoint: pan ? null : chartPoint(pos.x, pos.y) };
       hover = draft && !pan ? press.startPoint : null;
       requestRedraw();
@@ -400,13 +423,18 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     if (start.pan) {
       if (!moved && event.button === 2 && !draft) {
         const hit = hitAt(pos.x, pos.y);
-        if (hit) select(hit.index, hit);
+        if (hit && (hit.midpoint || items[hit.index].type === 'rectangle')) select(hit.index, hit);
+        else select(-1);
       }
       return;
     }
     const first = draft || start.startPoint;
     if (!first) return;
     if (!draft && !moved) {
+      if (start.midpointIndex != null) {
+        select(start.midpointIndex, start);
+        return;
+      }
       draft = first;
     } else {
       const end = chartPoint(pos.x, pos.y);
