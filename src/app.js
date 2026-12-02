@@ -1,5 +1,5 @@
 import { MARKETS, generateBars } from './market.js?v=20261124range2';
-import { chartPeriods, timeframeOptions, periodBars, executionTime, nextDisplayCursor, exchangeClock, tradingWindows } from './periods.js?v=20261202';
+import { chartPeriods, timeframeOptions, periodBars, executionTime, nextDisplayCursor, exchangeClock, tradingWindows } from './periods.js?v=20261202minute';
 import { anchoredScenario, SNAPSHOT_QUOTES } from './anchor.js';
 import { pickRandomStart, visitedBarRanges } from './random-period.js?v=20261120b';
 import { replayCatalog, readHistoricalPeriod } from './replay-library.js?v=20261124';
@@ -24,7 +24,7 @@ import {
 } from './engine.js?v=20261124';
 import { createTradingChart } from './chart.js?v=20261202purple';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202purple';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202minute';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261202hand';
 import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202hand';
@@ -471,7 +471,7 @@ async function switchMarket(id, requestedPeriod) {
   renderMarkets();
   const name = humanName(target.name);
   notify('正在打开' + name + (live ? '最新行情…' : '历史回放…'));
-  const base = display === '1D' ? '1D' : '5m';
+  const base = ['1m', '1D'].includes(display) ? display : '5m';
   const options = { marketId: id, kind, base, period: display === base ? 'BASE' : display, archiveYear: year, preferCompleteWindow:!requestedPeriod };
   async function open(useLive) {
     request.version = loadVersion + 1;
@@ -1349,8 +1349,9 @@ async function choosePeriod(desired) {
     // For the live board ask for native historical depth at the requested resolution.
     // A replay always stays on the same instrument, dataset, and cursor.
     if (s.live) {
-      const reuseFiveMinuteBars = desired !== '1D' && s.base === '5m' && s.feed.depth?.complete;
-      const source = reuseFiveMinuteBars ? s.base : liveSource(s.marketId, desired);
+      const canReuseMinutes = ['1m', '5m'].includes(s.base) && s.feed.depth?.complete &&
+        desired !== '1D' && frameChoices.some(option => option.display === desired);
+      const source = canReuseMinutes ? s.base : liveSource(s.marketId, desired);
       if (source !== s.base) {
         const controller = new AbortController();
         periodLoad = { session: s, display: desired, version, controller };

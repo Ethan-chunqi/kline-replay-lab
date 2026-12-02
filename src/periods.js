@@ -1,13 +1,14 @@
 import { aggregateBars, mapToPeriod } from './import.js';
 
 export const chartPeriods = [
+  { id: '1m', label: '1分钟' },
   { id: '5m', label: '5分钟' },
   { id: '30m', label: '30分钟' },
   { id: '2H', label: '120分钟' },
   { id: '1D', label: '日线' },
 ];
 
-// Source resolution can be finer than the four selectable chart periods.
+// Source resolutions include intervals used by imports and older sessions.
 const durations = new Map([
   ['1m', 1], ['3m', 3], ['5m', 5], ['10m', 10], ['15m', 15],
   ['30m', 30], ['1H', 60], ['2H', 120], ['4H', 240],

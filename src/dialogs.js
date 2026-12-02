@@ -1,7 +1,7 @@
 import { bitcoinPerpTerms, defaultCapital } from './engine.js?v=20261124';
 import { parseBarsCSV } from './import.js';
 import { futuresTerms } from './eastmoney.js';
-import { chartPeriods, timeframeOptions } from './periods.js?v=20261202';
+import { chartPeriods, timeframeOptions } from './periods.js?v=20261202minute';
 import { replayCatalog } from './replay-library.js?v=20261124';
 
 const esc = (value) =>
@@ -220,7 +220,7 @@ export function openNew(api, ctx) {
         const catalog = replayCatalog(market.value, kind.value, id);
         return catalog.periods.length > 0 && (catalog.base !== '1D' || id === '1D');
       });
-      feedBase.innerHTML = options(intervals, feedBase.value);
+      feedBase.innerHTML = options(intervals, feedBase.value || '5m');
     }
     body().querySelector('#feed-description').textContent =
       base.value === 'EM_LIVE'
