@@ -1,4 +1,4 @@
-import { anchorCounts, drawingColor, drawingShape, nearestOnSegment } from './drawing-geometry.js?v=20261202mid';
+import { anchorCounts, drawingColor, drawingShape, nearestOnSegment, trendPercentChange } from './drawing-geometry.js?v=20261202mean';
 
 const patterns = { solid: [], dashed: [7, 5], dotted: [1, 4] };
 const textFont = '12px system-ui, sans-serif';
@@ -30,6 +30,23 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
   function pointIndex(point) {
     const index = row(point.time);
     return index == null ? null : index + (Number.isFinite(point.offsetBars) ? point.offsetBars : 0);
+  }
+  function lineChange(line) {
+    if (line.type !== 'trend' || line.points?.length !== 2) return null;
+    const [a, b] = line.points;
+    if (!a || !b) return null;
+    let first = pointIndex(a), second = pointIndex(b);
+    if (first == null || second == null) {
+      // Live history can roll past a saved anchor. The timestamp still orders its candle.
+      const stamp = (time) => typeof time === 'number' ? time : Date.parse(time) / 1000;
+      first = stamp(a.time);
+      second = stamp(b.time);
+      if (first === second) {
+        first = a.offsetBars ?? 0;
+        second = b.offsetBars ?? 0;
+      }
+    }
+    return trendPercentChange(first, a.price, second, b.price);
   }
   // Lightweight Charts converts coordinates to whole logical indices. Interpolate
   // between candle centers so a slow drag follows each pixel, even when zoomed in.
@@ -198,8 +215,13 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
   const renderer = {
     draw(target) {
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
-        let anchor = null;
+        let anchor = null, count = 0, total = 0;
         items.forEach((line, i) => {
+          const change = lineChange(line);
+          if (change !== null) {
+            total += Math.abs(change);
+            count++;
+          }
           const shape = geometry(line, mediaSize);
           if (!shape) return;
           paint(context, line, shape, selected === i, false);
@@ -213,6 +235,7 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
           if (shape) paint(context, preview, shape, !hover, true);
         }
         publishAnchor(anchor);
+        callbacks.onDrawingAverage?.(count ? total / count : null, mediaSize.width);
       });
     },
   };

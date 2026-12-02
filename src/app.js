@@ -21,9 +21,9 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261202mid';
+import { createTradingChart } from './chart.js?v=20261202mean';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202mid';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202mean';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261124';
 import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202mid';
@@ -2286,9 +2286,22 @@ function applyDrawHistory(redo) {
 }
 function initChart() {
   const quickDelete = elements('trendQuickDelete');
+  const average = elements('drawingAverage');
   const drawingToolbar = createDrawingToolbar(elements('drawingTools'), (tool) => chart.setTool(tool));
   chart = createTradingChart(elements('plot'), {
     onHover: (b) => writeOhlc(b || aggregated.at(-1)),
+    onDrawingAverage: (value, paneWidth) => {
+      if (!s || !frameChoices.length) {
+        average.hidden = true;
+        return;
+      }
+      const period = periodLabel(effectivePeriod(s.period));
+      const label = period + ' · 平均波幅 ' + (value === null ? '—' : value.toFixed(2) + '%');
+      const center = (paneWidth / 2) + 'px';
+      if (average.textContent !== label) average.textContent = label;
+      if (average.style.left !== center) average.style.left = center;
+      if (average.hidden) average.hidden = false;
+    },
     onDrawingAnchor: (point) => {
       quickDelete.hidden = !point;
       if (!point) return;

@@ -1,4 +1,4 @@
-import { attachDrawings } from './drawing-layer.js?v=20261202mid';
+import { attachDrawings } from './drawing-layer.js?v=20261202mean';
 import {
   CandlestickSeries,
   ColorType,

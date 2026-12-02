@@ -15,7 +15,7 @@
     <title>训练的大鲨鱼 · 实时交易与历史训练</title>
     <meta name="description" content="查看比特币、股指期货与全球指数行情，使用模拟账户进行实时交易或历史 K 线回放训练。" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css?v=20261202draw" />
+    <link rel="stylesheet" href="./style.css?v=20261202mean" />
     <link rel="stylesheet" href="./journal.css?v=20261124" />
     <link rel="stylesheet" href="./trade-history.css?v=20261124trend3" />
   </head>
@@ -109,6 +109,7 @@
           </div>
           <div class="plot-body">
             <div id="plot">
+              <span id="drawingAverage" class="drawing-average" hidden></span>
               <button type="button" id="trendQuickDelete" class="trend-quick-delete" title="删除所选标注（Delete）" hidden>
                 <i data-i="trash" aria-hidden="true"></i>删除
               </button>
@@ -267,6 +268,6 @@
       <div id="dialogBody"></div>
     </dialog>
     <div id="toast" aria-live="polite" role="status"></div>
-    <script type="module" src="./src/app.js?v=20261202mid"></script>
+    <script type="module" src="./src/app.js?v=20261202mean"></script>
   </body>
 </html>

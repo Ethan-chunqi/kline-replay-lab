@@ -15,6 +15,17 @@ export function drawingColor(line, palette, shape) {
   return /^#[0-9a-f]{6}$/i.test(line.color) ? line.color : palette.drawing;
 }
 
+// Positions are chart coordinates or logical bar indices. Return percentage
+// points before display rounding, using the left endpoint as the price base.
+export function trendPercentChange(firstPosition, firstPrice, secondPosition, secondPrice) {
+  if (![firstPosition, firstPrice, secondPosition, secondPrice].every(Number.isFinite) ||
+      firstPosition === secondPosition) return null;
+  const [left, right] = firstPosition < secondPosition ? [firstPrice, secondPrice] : [secondPrice, firstPrice];
+  if (left === 0) return null;
+  const change = (right - left) / Math.abs(left) * 100;
+  return Number.isFinite(change) ? change : null;
+}
+
 // The caller supplies only the displayed chart bars revealed so far. Never read
 // a finer-period series or count empty space beyond the last bar.
 function rangeStats(start, end, bars) {
@@ -108,16 +119,12 @@ export function drawingShape(line, points, pane, precision, bars, measureText) {
           }
         }
         const mid = interpolate(...segment, 0.5);
-        const [left, right] = a.x <= b.x ? [a, b] : [b, a];
-        let percent = '涨跌幅 —';
-        if (left.x < right.x) {
-          const delta = right.price - left.price;
-          trendDirection = delta > 0 ? 'up' : delta < 0 ? 'down' : 'axis';
-          if (left.price !== 0) {
-            const sign = delta > 0 ? '+' : delta < 0 ? '−' : '';
-            percent = sign + (Math.abs(delta / left.price) * 100).toFixed(2) + '%';
-          }
-        }
+        const change = trendPercentChange(a.x, a.price, b.x, b.price);
+        // A zero base still has a direction, even though its percentage is undefined.
+        const direction = change ?? (Math.sign(dx) * (b.price - a.price));
+        trendDirection = direction > 0 ? 'up' : direction < 0 ? 'down' : 'axis';
+        const sign = direction > 0 ? '+' : direction < 0 ? '−' : '';
+        const percent = change === null ? '涨跌幅 —' : sign + Math.abs(change).toFixed(2) + '%';
         caption([percent], mid.x, mid.y - 8, true);
         break;
       }
