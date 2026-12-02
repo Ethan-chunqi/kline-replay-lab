@@ -21,12 +21,12 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261125drag';
+import { createTradingChart } from './chart.js?v=20261202draw';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202draw';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261124';
-import { createDrawingToolbar } from './drawing-toolbar.js?v=20261125drag';
+import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202draw';
 import { renderExposure } from './exposure-display.js';
 import { renderTradeHistory } from './trade-history-view.js?v=20261124live2';
 
@@ -87,7 +87,6 @@ let s,
   timer = null,
   view = 'terminal',
   cleanJournal,
-  drawingToolbar,
   toastTimer,
   saveVersion = 0,
   loadVersion = 0,
@@ -672,7 +671,7 @@ function renderChart() {
     drawings: s.drawings[currentDrawingKey()] || [],
     precision: market.precision,
   });
-  elements('drawingCount').textContent = (s.drawings[currentDrawingKey()]?.length || 0) + ' 条';
+  updateDrawHistoryButtons();
   if (aggregated.length) writeOhlc(aggregated.at(-1));
   else elements('ohlc').textContent = '此存档的行情比日线更粗，无法绘制当前周期。';
 }
@@ -2093,16 +2092,10 @@ function action(key) {
         else void refreshLive(true);
       } else void openWorkspace(true, s.marketId);
       break;
-    case 'undoDraw': {
-      if (drawingToolbar.options.locked) return notify('请先解锁画线');
-      const items = s.drawings[currentDrawingKey()] || [];
-      if (items.length) {
-        s.drawings[currentDrawingKey()] = items.slice(0, -1);
-        renderChart();
-        save();
-      }
+    case 'undoDraw':
+    case 'redoDraw':
+      applyDrawHistory(key === 'redoDraw');
       break;
-    }
     case 'dismiss':
       dialog.close();
       break;
@@ -2133,13 +2126,6 @@ function action(key) {
       break;
     case 'expand':
       elements('chartPanel').classList.toggle('expanded');
-      break;
-    case 'clearDraw':
-      if (drawingToolbar.options.locked) return notify('请先解锁画线');
-      if (!s.drawings[currentDrawingKey()]?.length) break;
-      if (!confirm('清除本训练当前周期的全部画线？')) break;
-      chart.clearDrawings();
-      notify('当前周期画线已清除');
       break;
     case 'more':
     case 'less': {
@@ -2270,36 +2256,38 @@ document.addEventListener('visibilitychange', () => {
     refreshWatch();
   }
 });
+// Drawing history is local to the active training session and chart interval.
+let historySession, historyPeriod, pastDrawings = [], futureDrawings = [];
+function updateDrawHistoryButtons() {
+  const period = currentDrawingKey();
+  if (historySession !== s || historyPeriod !== period) {
+    historySession = s;
+    historyPeriod = period;
+    pastDrawings = [];
+    futureDrawings = [];
+  }
+  elements('undoDraw').disabled = !pastDrawings.length && !s.drawings[period]?.length;
+  elements('redoDraw').disabled = !futureDrawings.length;
+}
+function applyDrawHistory(redo) {
+  const period = currentDrawingKey();
+  const current = s.drawings[period] || [];
+  if (redo ? !futureDrawings.length : !pastDrawings.length && !current.length) return;
+  chart.cancelDrawing();
+  if (redo) {
+    pastDrawings.push(current);
+    s.drawings[period] = futureDrawings.pop();
+  } else {
+    futureDrawings.push(current);
+    s.drawings[period] = pastDrawings.pop() ?? current.slice(0, -1);
+  }
+  renderChart();
+  save();
+}
 function initChart() {
   const quickDelete = elements('trendQuickDelete');
-  const swatches = [...elements('trendColors').querySelectorAll('[data-trend-color]')];
-  const colorKey = 'wavelab-trend-color';
-  let preferredColor = swatches[0].dataset.trendColor;
-  try {
-    const stored = localStorage.getItem(colorKey);
-    if (swatches.some(button => button.dataset.trendColor === stored)) preferredColor = stored;
-  } catch {}
-  function showColor(color) {
-    for (const button of swatches) {
-      button.setAttribute('aria-pressed', String(button.dataset.trendColor === color.toLowerCase()));
-    }
-  }
-  drawingToolbar = createDrawingToolbar({
-    rail: elements('drawingTools'), menu: elements('drawingMenu'),
-    onTool: (id) => chart.setTool(id), onOption: (flags) => chart.setDrawingOptions(flags),
-    onAction: (key) => { if (s) action(key); }, notify,
-  });
+  const drawingToolbar = createDrawingToolbar(elements('drawingTools'), (tool) => chart.setTool(tool));
   chart = createTradingChart(elements('plot'), {
-    requestText: (initial) => new Promise((resolve) => {
-      show('图表文本', '<form id="chartTextForm"><label class="field"><span>标注内容</span><input id="chartText" maxlength="160" required></label><button class="primary modal-action">保存</button></form>');
-      const input = elements('chartText');
-      input.value = initial;
-      input.focus();
-      input.select();
-      let value = null;
-      elements('chartTextForm').onsubmit = (e) => { e.preventDefault(); value = input.value; dialog.close(); };
-      dialog.addEventListener('close', () => resolve(value), { once: true });
-    }),
     onHover: (b) => writeOhlc(b || aggregated.at(-1)),
     onDrawingAnchor: (point) => {
       quickDelete.hidden = !point;
@@ -2310,38 +2298,19 @@ function initChart() {
       quickDelete.style.setProperty('--pane-height', point.height + 'px');
       quickDelete.classList.toggle('below-anchor', point.y < quickDelete.offsetHeight + 14);
     },
-    onDrawingSelection: (style) => {
-      elements('trendEditor').hidden = !style;
-      showColor(style?.color || preferredColor);
-      if (!style) return;
-      elements('trendPattern').value = style.pattern;
-      elements('trendWidth').value = String(style.width);
-    },
     onDrawingChange: (drawings) => {
       if (s) {
-        s.drawings[currentDrawingKey()] = drawings;
-        elements('drawingCount').textContent = drawings.length + ' 条';
+        const period = currentDrawingKey();
+        pastDrawings.push(s.drawings[period] || []);
+        if (pastDrawings.length > 50) pastDrawings.shift();
+        futureDrawings = [];
+        s.drawings[period] = drawings;
+        updateDrawHistoryButtons();
         save();
       }
     },
     onToolChange: drawingToolbar.setTool,
   });
-  chart.setDrawingOptions({ trendColor: preferredColor });
-  showColor(preferredColor);
-  elements('trendColors').addEventListener('click', (event) => {
-    const swatch = event.target.closest('[data-trend-color]');
-    if (!swatch) return;
-    preferredColor = swatch.dataset.trendColor;
-    try { localStorage.setItem(colorKey, preferredColor); } catch {}
-    chart.setDrawingOptions({ trendColor: preferredColor });
-    chart.setTrendStyle({ color: preferredColor });
-    showColor(preferredColor);
-  });
-  elements('trendPattern').addEventListener('change', (e) => chart.setTrendStyle({ pattern: e.target.value }));
-  elements('trendWidth').addEventListener('change', (event) => {
-    chart.setTrendStyle({ width: Number(event.target.value) });
-  });
-  elements('deleteTrend').addEventListener('click', () => chart.deleteSelectedTrend());
   quickDelete.addEventListener('click', () => {
     if (chart.deleteSelectedTrend()) elements('plot').querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
   });

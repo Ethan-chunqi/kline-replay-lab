@@ -15,7 +15,7 @@
     <title>训练的大鲨鱼 · 实时交易与历史训练</title>
     <meta name="description" content="查看比特币、股指期货与全球指数行情，使用模拟账户进行实时交易或历史 K 线回放训练。" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css?v=20261202" />
+    <link rel="stylesheet" href="./style.css?v=20261202draw" />
     <link rel="stylesheet" href="./journal.css?v=20261124" />
     <link rel="stylesheet" href="./trade-history.css?v=20261124trend3" />
   </head>
@@ -93,41 +93,28 @@
               <i data-i="expand"></i>
             </button>
           </div>
+          <div class="draw-bar">
+            <div id="drawingTools" class="draw-modes" role="group" aria-label="图表绘图工具">
+              <button type="button" data-tool="trend" aria-pressed="true"><i data-i="trend"></i>画线</button>
+              <button type="button" data-tool="rectangle" aria-pressed="false"><i data-i="rectangle"></i>框选测量</button>
+            </div>
+            <div class="draw-history" role="group" aria-label="绘图历史">
+              <button type="button" id="undoDraw" data-action="undoDraw" aria-label="撤销绘图" title="撤销绘图" disabled><i data-i="rewind"></i></button>
+              <button type="button" id="redoDraw" data-action="redoDraw" aria-label="重做绘图" title="重做绘图" disabled><i data-i="rewind"></i></button>
+            </div>
+          </div>
           <div class="chart-readings">
             <div class="ohlc" id="ohlc"></div>
-            <span class="chart-convention"><span class="mouse-guide">拖空白平移 · 滚轮缩放　</span>红涨 · 绿跌</span>
+            <span class="chart-convention"><span class="mouse-guide">右键拖动平移 · 滚轮缩放　</span>红涨 · 绿跌</span>
           </div>
           <div class="plot-body">
-            <div class="draw-tools" id="drawingTools" role="group" aria-label="图表绘图工具"></div>
-            <div id="drawingMenu" class="drawing-menu" role="menu" hidden></div>
             <div id="plot">
-              <button type="button" id="trendQuickDelete" class="trend-quick-delete" title="删除这条画线（Delete）" hidden>
+              <button type="button" id="trendQuickDelete" class="trend-quick-delete" title="删除所选标注（Delete）" hidden>
                 <i data-i="trash" aria-hidden="true"></i>删除
               </button>
             </div>
           </div>
-          <div class="pencil-row">
-            <div id="trendColors" class="trend-swatches" role="group" aria-label="趋势线颜色">
-              <span>线色</span>
-              <button type="button" data-trend-color="#41bf88" style="--swatch:#41bf88" aria-label="绿色" aria-pressed="true">绿</button>
-              <button type="button" data-trend-color="#ff5553" style="--swatch:#ff5553" aria-label="红色" aria-pressed="false">红</button>
-              <button type="button" data-trend-color="#ad7aff" style="--swatch:#ad7aff" aria-label="紫色" aria-pressed="false">紫</button>
-            </div>
-            <button data-action="undoDraw" title="撤销上一条画线"><i data-i="rewind"></i>撤销上一条</button>
-            <span id="drawingHint" aria-live="polite"></span><small id="drawingCount"></small>
-          </div>
-          <div id="trendEditor" class="trend-editor" role="group" aria-label="所选画线样式" hidden>
-            <strong>画线样式</strong>
-            <label class="trend-width">粗细
-              <select id="trendWidth" aria-label="画线粗细">
-                <option value="1">1 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option><option value="5">5 px</option>
-              </select>
-            </label>
-            <label class="trend-width">线型
-              <select id="trendPattern" aria-label="线型"><option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option></select>
-            </label>
-            <button type="button" id="deleteTrend" class="tool icon-only" aria-label="删除选中画线" title="删除此线"><i data-i="trash"></i></button>
-          </div>
+          <p id="drawingHint" class="drawing-hint" aria-live="polite"></p>
           <div class="replay">
             <div class="play-group">
               <button
@@ -280,6 +267,6 @@
       <div id="dialogBody"></div>
     </dialog>
     <div id="toast" aria-live="polite" role="status"></div>
-    <script type="module" src="./src/app.js?v=20261202"></script>
+    <script type="module" src="./src/app.js?v=20261202draw"></script>
   </body>
 </html>

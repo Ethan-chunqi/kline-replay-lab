@@ -496,31 +496,6 @@ footer > span {
   height: clamp(306px, 36.5vh, 490px);
   min-height: 0;
 }
-.draw-tools {
-  width: 39px;
-  flex: none;
-  border-right: 1px solid var(--soft);
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 6px;
-}
-.draw-tools > span {
-  width: 15px;
-  height: 1px;
-  background: var(--line);
-  margin: 4px 0;
-}
-.draw-tools .tool {
-  width: 28px;
-  height: 28px;
-  padding: 4px;
-}
-.draw-tools svg {
-  width: 16px;
-  height: 16px;
-}
 #plot {
   flex: 1;
   min-width: 0;
@@ -1261,12 +1236,6 @@ dialog::backdrop {
   .divider {
     margin: 0 1px;
   }
-  .draw-tools {
-    width: 29px;
-  }
-  .draw-tools .tool {
-    width: 24px;
-  }
   .ohlc {
     padding: 4px 8px;
     gap: 4px 8px;
@@ -1429,7 +1398,6 @@ dialog::backdrop {
   border-color: #dbe4e8;
 }
 .position-strip,
-.pencil-row,
 .chart-readings {
   display: flex;
   align-items: center;
@@ -1508,31 +1476,6 @@ dialog::backdrop {
   color: var(--muted);
   padding-right: 12px;
 }
-.pencil-row {
-  flex-wrap: wrap;
-  gap: 7px;
-  padding: 5px 12px;
-  border-top: 1px solid var(--soft);
-  color: var(--muted);
-  font-size: 12px;
-}
-.pencil-row button {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 12px;
-  padding: 3px 5px;
-}
-.pencil-row button.active {
-  background: #e0f1ec;
-  color: #006c5a;
-}
-.pencil-row svg {
-  width: 13px;
-}
-.pencil-row small {
-  margin-left: auto;
-}
 .period-buttons {
   flex-wrap: wrap;
 }
@@ -1603,14 +1546,8 @@ dialog::backdrop {
     font-size: 12px;
     padding: 3px 6px;
   }
-  .draw-tools {
-    display: none;
-  }
   .period-buttons {
     max-width: 100%;
-  }
-  .pencil-row {
-    gap: 4px;
   }
 }
 
@@ -1703,7 +1640,7 @@ html[data-theme='dark'] :is(.market-card, .panel) {
 html[data-theme='dark'] :is(.section-line h2, footer, footer b) {
   color: var(--muted);
 }
-html[data-theme='dark'] :is(.market-card:hover, .tool:hover, .quiet:hover, .market-opt:hover, .pencil-row button:enabled:hover, .period-buttons button:enabled:hover) {
+html[data-theme='dark'] :is(.market-card:hover, .tool:hover, .quiet:hover, .market-opt:hover, .period-buttons button:enabled:hover) {
   background: var(--surface2);
   color: var(--ink);
 }
@@ -1725,10 +1662,10 @@ html[data-theme='dark'] :is(.region, .currency, .counter) {
 html[data-theme='dark'] :is(.ohlc b, .account-sub span, .estimate b) {
   color: var(--ink);
 }
-html[data-theme='dark'] :is(.chart-readings, .draw-tools, #plot) {
+html[data-theme='dark'] :is(.chart-readings, #plot) {
   background: #191919;
 }
-html[data-theme='dark'] :is(.tool.active, .period-buttons button.active, .pencil-row button.active) {
+html[data-theme='dark'] :is(.tool.active, .period-buttons button.active) {
   color: var(--accent);
   background: var(--accent-soft);
 }
@@ -1866,21 +1803,6 @@ html[data-theme='dark'] #toast {
 @media (pointer: coarse) {
   .trend-quick-delete { --button-height: 40px; --button-width: 70px; }
 }
-.trend-editor {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  padding: 6px 12px;
-  background: var(--surface2);
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 13px;
-}
-.trend-editor strong {
-  color: var(--ink);
-  font-weight: 600;
-}
 .practice-range {
   padding: 6px 14px;
   border-top: 1px solid var(--soft);
@@ -1896,106 +1818,50 @@ html[data-theme='dark'] #toast {
   .instrument-row { flex-wrap: wrap; }
   .play-group { row-gap: 6px; }
 }
-.trend-swatches,
-.trend-width {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.trend-swatches { gap: 2px; }
-.trend-swatches > span { margin-right: 4px; }
-.trend-swatches button {
-  justify-content: center;
-  gap: 4px;
-  min-width: 36px;
-  min-height: 30px;
-  padding: 3px 5px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  color: var(--muted);
-}
-.trend-swatches button::before {
-  content: '';
-  flex: 0 0 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--swatch);
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 13%);
-}
-.trend-swatches button[aria-pressed='true'] {
-  border-color: var(--muted);
-  color: var(--ink);
-  background: var(--surface2);
-}
-#drawingHint:empty { display: none; }
-@media (max-width: 620px) {
-  #drawingHint { order: 1; flex-basis: 100%; }
-  .trend-swatches button { min-height: 36px; }
-}
-.trend-width select {
-  width: auto;
-  padding: 3px 22px 3px 6px;
-  font: 13px var(--mono);
-  background-position: right 3px center;
-}
 @media (hover: none), (max-width: 900px) {
   .mouse-guide { display: none; }
 }
 
 .plot-body { position: relative; }
-.plot-body .draw-tools {
+.draw-bar, .draw-modes, .draw-history, .draw-bar button {
   display: flex;
-  width: 47px;
-  gap: 1px;
-  padding: 3px 1px 4px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
+  align-items: center;
 }
-.draw-tools .draw-main {
-  width: 34px;
-  height: 28px;
-  min-height: 28px;
-  flex-shrink: 0;
-  padding: 4px 6px;
+.draw-bar {
+  justify-content: space-between;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--soft);
+}
+.draw-modes, .draw-history { gap: 4px; }
+.draw-bar button {
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 13px;
   color: var(--muted);
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
+  border: 1px solid transparent;
 }
-.draw-tools .draw-main svg { width: 19px; height: 19px; }
-.draw-tools .draw-main[aria-pressed='true'] { background: var(--accent-soft, #ddf3eb); color: var(--accent, #12776b); }
-.draw-tools .draw-separator { display: block; min-height: 1px; width: 24px; margin: 3px 0; }
-.draw-family { display: flex; position: relative; flex: none; width: 100%; align-items: center; }
-.draw-family .draw-main { width: 29px; padding-right: 1px; }
-.draw-more { width: 14px; height: 28px; display: grid; place-content: center; color: var(--muted); padding: 0; }
-.draw-more svg { width: 12px; height: 12px; transform: rotate(-90deg); }
-.draw-more:hover, .draw-more[aria-expanded='true'] { color: var(--ink); background: var(--surface2); }
-.drawing-menu {
-  position: absolute;
-  left: 49px;
-  z-index: 7;
-  overflow-y: auto;
-  width: 168px;
-  max-height: calc(100% - 6px);
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
-  scrollbar-width: thin;
+.draw-bar button[aria-pressed="true"] {
+  color: var(--accent, var(--mint));
+  background: var(--accent-soft, #ddf3eb);
+  border-color: var(--accent-line, #9ccbbf);
 }
-.drawing-menu button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 8px; color: inherit; text-align: left; font-size: 13px; }
-.drawing-menu button span { flex: 1; }
-.drawing-menu button:hover, .drawing-menu button:focus-visible { background: var(--surface2); }
-.drawing-menu button[aria-checked='true'] { color: var(--accent, #12776b); }
-#drawingHint { font-size: 12px; }
+.draw-bar button:enabled:hover { color: var(--ink); }
+.draw-bar button:disabled { opacity: .4; }
+.draw-bar svg { width: 16px; height: 16px; }
+#redoDraw svg { transform: scaleX(-1); }
+.drawing-hint {
+  margin: 0;
+  padding: 5px 12px;
+  border-top: 1px solid var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (pointer: coarse) {
+  .draw-bar button { min-width: 44px; min-height: 44px; }
+  .draw-history button { justify-content: center; }
+}
 @media (max-width: 620px) {
-  .plot-body .draw-tools { width: 42px; }
-  .draw-family .draw-main { width: 26px; }
-  .drawing-menu { left: 44px; }
   .mast-inner { flex-wrap: wrap; }
   .mast nav { order: 3; width: 100%; justify-content: space-around; height: 36px; }
   .mast .nav { flex: 1; padding: 4px 7px; font-size: 13px; }
@@ -2015,14 +1881,6 @@ details.exposure-method summary {
 }
 details.exposure-method[open] summary { list-style-type: disclosure-open; }
 details.exposure-method p { margin: 3px 0 0; line-height: 1.45; }
-
-@media (pointer: coarse) and (max-width: 620px) {
-  .plot-body .draw-tools { width: 49px; }
-  .draw-tools .draw-main, .draw-more { min-height: 36px; }
-  .draw-family .draw-main { width: 26px; }
-  .draw-family .draw-more { width: 21px; }
-  .drawing-menu { left: 51px; }
-}
 
 /* The two trading modes remain the first navigation choices on every viewport. */
 .mast .mast-inner {

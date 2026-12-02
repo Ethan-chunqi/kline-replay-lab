@@ -1,63 +1,59 @@
-import { CrosshairMode } from '../vendor/lightweight-charts/lightweight-charts.min.js';
-import { anchorCounts, drawingShape, nearestOnSegment } from './drawing-geometry.js';
+import { anchorCounts, drawingColor, drawingShape, nearestOnSegment } from './drawing-geometry.js?v=20261202draw';
 
 const patterns = { solid: [], dashed: [7, 5], dotted: [1, 4] };
 const textFont = '12px system-ui, sans-serif';
-const validColor = (value) => /^#[0-9a-f]{6}$/i.test(value);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
 export function attachDrawings({ root, chart, priceSeries, callbacks, data, row, precision, palette, ready, inPane, startPan }) {
   const timeAxis = chart.timeScale();
   const metrics = document.createElement('canvas').getContext('2d');
   metrics.font = textFont;
-  let items = [], tool = 'trend', cursor = 'crosshair', selected = -1, anchorHit = null;
-  let draft = [], hover = null, press = null, edit = null, version = 0, lastAnchor = null;
+  let items = [], lastSaved = null, tool = 'trend', selected = -1, anchorHit = null;
+  let draft = null, hover = null, press = null, edit = null, lastAnchor = null;
   let requestRedraw = () => {};
-  const flags = { magnet: false, locked: false, hidden: false, keepDrawing: false };
-  const selecting = () => tool === 'crosshair' || tool === 'pointer';
-  let trendColor = '#41bf88', repeatTrends = true;
-  const repeats = () => tool === 'trend' ? repeatTrends : flags.keepDrawing;
-  const editingTool = () => selecting() || (tool === 'trend' && !draft.length);
+  const touches = new Map();
+  let pinch = null;
+  const measureText = (text) => metrics.measureText(text).width;
   const getDrawings = () => structuredClone(items);
-  const save = () => callbacks.onDrawingChange?.(getDrawings());
+  function save() {
+    lastSaved = getDrawings();
+    callbacks.onDrawingChange?.(lastSaved);
+  }
 
   function style(line) {
     return {
-      color: validColor(line.color) ? line.color : palette().drawing,
+      color: drawingColor(line, palette()),
       width: Number.isInteger(line.width) && line.width >= 1 && line.width <= 5 ? line.width : 2,
       pattern: Object.hasOwn(patterns, line.pattern) ? line.pattern : (line.type === 'horizontal' ? 'dashed' : 'solid'),
     };
   }
   function pointIndex(point) {
     const index = row(point.time);
-    return index == null ? null : index + (Number.isInteger(point.offsetBars) ? point.offsetBars : 0);
+    return index == null ? null : index + (Number.isFinite(point.offsetBars) ? point.offsetBars : 0);
   }
-  // Space beyond the last visible candle remains drawable without reading future bars.
+  // Lightweight Charts converts coordinates to whole logical indices. Interpolate
+  // between candle centers so a slow drag follows each pixel, even when zoomed in.
+  function xAt(index) {
+    const whole = Math.round(index);
+    const x = timeAxis.logicalToCoordinate(whole);
+    return x == null ? null : x + (index - whole) * timeAxis.options().barSpacing;
+  }
   function pointAt(index, price) {
     const bars = data();
     if (!bars.length || !Number.isFinite(index) || !Number.isFinite(price)) return null;
-    const base = clamp(index, 0, bars.length - 1);
-    const p = { time: bars[base].time, price: Number(price.toFixed(precision())) };
-    if (base !== index) p.offsetBars = index - base;
-    return p;
-  }
-  function priceAt(index, y, snap) {
-    let price = priceSeries.coordinateToPrice(y);
-    const bar = data()[index];
-    if (price == null || !snap || !flags.magnet || !bar) return price;
-    let distance = 16;
-    for (const value of [bar.open, bar.high, bar.low, bar.close]) {
-      const coord = priceSeries.priceToCoordinate(value);
-      const d = coord == null ? Infinity : Math.abs(coord - y);
-      if (d < distance) { price = value; distance = d; }
-    }
-    return price;
+    const base = clamp(Math.round(index), 0, bars.length - 1);
+    const point = { time: bars[base].time, price: Number(price.toFixed(precision() + 3)) };
+    // Attach the fractional position to a real candle. Prepended history and new
+    // live candles then leave both in-range and future-margin anchors in place.
+    const offset = Number((index - base).toFixed(6));
+    if (offset) point.offsetBars = offset;
+    return point;
   }
   function chartPoint(x, y) {
-    const logical = timeAxis.coordinateToLogical(x);
-    if (logical == null) return null;
-    const index = Math.round(logical);
-    return pointAt(index, priceAt(index, y, true));
+    const index = timeAxis.coordinateToLogical(x);
+    const center = index == null ? null : timeAxis.logicalToCoordinate(index);
+    if (center == null) return null;
+    return pointAt(index + (x - center) / timeAxis.options().barSpacing, priceSeries.coordinateToPrice(y));
   }
   function linePoints(line) {
     if (Array.isArray(line.points)) return line.points;
@@ -74,11 +70,11 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
       if (!point || !Number.isFinite(point.price)) return null;
       const index = pointIndex(point);
       if (index == null) return null;
-      const x = timeAxis.logicalToCoordinate(index), y = priceSeries.priceToCoordinate(point.price);
+      const x = xAt(index), y = priceSeries.priceToCoordinate(point.price);
       if (x == null || y == null) return null;
       projected.push({ x, y, index, price: point.price });
     }
-    return drawingShape(line, projected, pane, precision());
+    return drawingShape(line, projected, pane, precision(), data(), measureText);
   }
   function publishAnchor(point) {
     if (point?.x === lastAnchor?.x && point?.y === lastAnchor?.y &&
@@ -87,10 +83,8 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     callbacks.onDrawingAnchor?.(point);
   }
   function select(index, hit = null) {
-    const changed = index !== selected;
     selected = index;
     anchorHit = hit ? chartPoint(hit.x, hit.y) : null;
-    if (changed) callbacks.onDrawingSelection?.(index >= 0 ? style(items[index]) : null);
     if (index < 0) publishAnchor(null);
     requestRedraw();
   }
@@ -98,11 +92,10 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     return { x: label.x - 2, y: label.y - 12, width: metrics.measureText(label.text).width + 5, height: 16 };
   }
   function hitAt(x, y, radius = 7) {
-    if (flags.locked || flags.hidden) return null;
     const pane = chart.paneSize(0);
     let best = null;
     for (let index = items.length - 1; index >= 0; index--) {
-      if (tool === 'trend' && items[index].type !== 'trend') continue;
+      if (items[index].type !== 'trend' && items[index].type !== 'rectangle') continue;
       const shape = geometry(items[index], pane);
       if (!shape) continue;
       const handle = shape.handles.find((h) => Math.hypot(x - h.x, y - h.y) <= radius + 1);
@@ -126,7 +119,7 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
   }
   function editorAnchor(shape, pane) {
     const index = anchorHit && pointIndex(anchorHit);
-    const x = index == null ? null : timeAxis.logicalToCoordinate(index);
+    const x = index == null ? null : xAt(index);
     const y = anchorHit && priceSeries.priceToCoordinate(anchorHit.price);
     const near = x != null && y != null ? { x, y } : shape.handles[0];
     let nearest = null;
@@ -184,20 +177,18 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     draw(target) {
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         let anchor = null;
-        if (!flags.hidden) {
-          items.forEach((line, i) => {
-            const shape = geometry(line, mediaSize);
-            if (!shape) return;
-            paint(context, line, shape, selected === i, false);
-            if (i === selected) anchor = editorAnchor(shape, mediaSize);
-          });
-          const points = hover ? [...draft, hover] : draft;
-          if (!selecting() && points.length && (tool !== 'trend' || draft.length)) {
-            const preview = { type: tool, points };
-            if (tool === 'trend') preview.color = trendColor;
-            const shape = geometry(preview, mediaSize);
-            if (shape) paint(context, preview, shape, true, true);
-          }
+        items.forEach((line, i) => {
+          const shape = geometry(line, mediaSize);
+          if (!shape) return;
+          paint(context, line, shape, selected === i, false);
+          if (i === selected) anchor = editorAnchor(shape, mediaSize);
+        });
+        const start = draft || press?.startPoint;
+        if (start) {
+          const points = hover ? [start, hover] : [start];
+          const preview = { type: tool, points };
+          const shape = geometry(preview, mediaSize);
+          if (shape) paint(context, preview, shape, !hover, true);
         }
         publishAnchor(anchor);
       });
@@ -208,7 +199,6 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     attached({ requestUpdate }) { requestRedraw = requestUpdate; },
     paneViews: () => paneViews,
     priceAxisViews() {
-      if (flags.hidden) return [];
       return items.filter((line) => ['horizontal', 'priceLine'].includes(line.type)).flatMap((line) => {
         const p = linePoints(line)[0];
         if (!p || pointIndex(p) == null || !Number.isFinite(p.price)) return [];
@@ -217,54 +207,56 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
       });
     },
     hitTest(x, y) {
-      const hit = editingTool() && hitAt(x, y);
+      const hit = !draft && !press && !edit && !touches.size && hitAt(x, y);
       return hit ? { externalId: 'drawing-' + hit.index, zOrder: 'top', distance: hit.distance,
         cursorStyle: hit.handle ? 'crosshair' : 'move' } : null;
     },
   });
 
-  function applyCursor() {
-    chart.applyOptions({
-      crosshair: { mode: tool === 'pointer' ? CrosshairMode.Hidden : CrosshairMode.Normal },
-    });
-    root.dataset.drawingTool = tool;
+  function release(id) {
+    if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
+  }
+  function finishPress() {
+    if (!press) return;
+    const { id } = press;
+    press = null;
+    root.removeAttribute('data-panning');
+    if (!touches.has(id)) release(id);
+    hover = null;
+    requestRedraw();
+  }
+  function finishEdit(commit) {
+    if (!edit) return;
+    const { id, index, original, moved } = edit;
+    edit = null;
+    if (!touches.has(id)) release(id);
+    if (moved) {
+      if (commit) save();
+      else items[index] = original;
+    }
+    requestRedraw();
+  }
+  function cancelGesture() {
+    finishPress();
+    finishEdit(false);
+    for (const id of touches.keys()) release(id);
+    touches.clear();
+    pinch = null;
+    hover = null;
+  }
+  function cancelDrawing() {
+    cancelGesture();
+    draft = null;
+    select(-1);
   }
   function setTool(next) {
-    cancelGesture();
-    select(-1);
-    draft = []; hover = null; version++;
-    tool = next === 'pointer' || Object.hasOwn(anchorCounts, next) ? next : 'crosshair';
-    if (!selecting() && (flags.hidden || flags.locked)) tool = cursor;
-    if (selecting()) cursor = tool;
-    applyCursor();
-    callbacks.onToolChange?.(tool, repeats());
-    requestRedraw();
-  }
-  function setDrawingOptions(next = {}) {
-    for (const key of Object.keys(flags)) {
-      if (typeof next[key] !== 'boolean') continue;
-      if (key === 'keepDrawing' && tool === 'trend') repeatTrends = next[key];
-      else flags[key] = next[key];
-    }
-    if (validColor(next.trendColor)) trendColor = next.trendColor;
-    if (flags.hidden || flags.locked) setTool(cursor);
-    requestRedraw();
-  }
-  function setTrendStyle(next = {}) {
-    if (selected < 0 || flags.locked) return false;
-    const line = items[selected], before = style(line);
-    if (validColor(next.color)) line.color = next.color;
-    if (Number.isInteger(next.width) && next.width >= 1 && next.width <= 5) line.width = next.width;
-    if (Object.hasOwn(patterns, next.pattern)) line.pattern = next.pattern;
-    const after = style(line);
-    if (Object.keys(after).every((k) => before[k] === after[k])) return false;
-    callbacks.onDrawingSelection?.(after);
-    requestRedraw();
-    save();
-    return true;
+    cancelDrawing();
+    tool = next === 'rectangle' ? next : 'trend';
+    root.dataset.drawingTool = tool;
+    callbacks.onToolChange?.(tool);
   }
   function deleteSelectedTrend() {
-    if (selected < 0 || flags.locked) return false;
+    if (selected < 0) return false;
     finishEdit(false);
     items.splice(selected, 1);
     select(-1);
@@ -272,211 +264,185 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     return true;
   }
   function clearDrawings() {
-    if (flags.locked) return;
-    setTool(tool === 'trend' ? 'trend' : cursor);
+    cancelDrawing();
     items = [];
-    requestRedraw();
     save();
   }
   function update(next, changedMarket) {
     if (changedMarket) {
-      cancelGesture();
-      select(-1);
-      draft = []; hover = null; version++;
+      cancelDrawing();
       items = [];
+      lastSaved = null;
     }
-    if (!edit && Array.isArray(next)) items = structuredClone(next);
+    if (next !== lastSaved && !edit && Array.isArray(next)) {
+      items = structuredClone(next);
+      lastSaved = next;
+    }
     const points = selected >= 0 && items[selected] && linePoints(items[selected]);
     if (selected >= 0 && (!points?.length || points.some((p) => !p || pointIndex(p) == null))) select(-1);
     requestRedraw();
   }
 
-  const position = (event) => {
-    const rect = root.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
-  };
-  function finishPress() {
-    if (!press) return;
-    const { id } = press;
-    press = null;
-    root.removeAttribute('data-panning');
-    if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
+  function position(event, withinPane = false) {
+    const bounds = root.getBoundingClientRect();
+    const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+    if (!withinPane) return { x, y };
+    const { width, height } = chart.paneSize(0);
+    return { x: clamp(x, 0, width - 1), y: clamp(y, 0, height - 1) };
   }
-  function cancelGesture() {
+  function twoFingers() {
+    const [a, b] = touches.values();
+    return { x: (a.x + b.x) / 2, distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
+  function startPinch() {
     finishPress();
     finishEdit(false);
+    const range = timeAxis.getVisibleLogicalRange();
+    pinch = range && { ...twoFingers(), range, spacing: timeAxis.options().barSpacing };
   }
-  function finishEdit(commit) {
-    if (!edit) return;
-    const { id, index, original, moved } = edit;
-    edit = null;
-    if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
-    if (!moved) return;
-    if (commit) save();
-    else items[index] = original;
-    requestRedraw();
+  function movePinch() {
+    const now = twoFingers();
+    const ratio = pinch.distance / now.distance;
+    const from = pinch.range.from + (pinch.x - now.x * ratio) / pinch.spacing;
+    timeAxis.setVisibleLogicalRange({ from, to: from + (pinch.range.to - pinch.range.from) * ratio });
   }
   function pointerDown(event) {
+    if (!ready() || !inPane(event) || !data().length) return;
     const touch = event.pointerType === 'touch';
-    if (touch && !event.isPrimary) { cancelGesture(); return; }
-    const right = event.pointerType === 'mouse' && event.button === 2;
-    if (!ready() || (!right && event.button !== 0) || !inPane(event) || press || edit) return;
-    const pos = position(event), slop = touch ? 9 : 4;
+    const pan = !touch && (event.button === 2 || event.button === 1 || event.shiftKey);
+    if (!pan && event.button !== 0) return;
+    const pos = position(event);
+    if (touch) {
+      if (press && !press.touch || edit && !touches.size) return;
+      touches.set(event.pointerId, pos);
+      root.setPointerCapture(event.pointerId);
+      if (touches.size > 1) {
+        if (touches.size === 2) startPinch();
+        event.preventDefault();
+        return;
+      }
+    }
+    if (press || edit) return;
     root.focus({ preventScroll: true });
-    const hit = !right && editingTool() && hitAt(pos.x, pos.y, touch ? 14 : 7);
+    root.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    const slop = touch ? 4 : 2;
+    const hit = !pan && !draft && hitAt(pos.x, pos.y, touch ? 12 : 6);
     if (hit) {
       select(hit.index, hit);
-      edit = { ...hit, original: structuredClone(items[hit.index]), id: event.pointerId, moved: false, slop };
+      edit = { ...hit, id: event.pointerId, original: structuredClone(items[hit.index]), moved: false, slop };
     } else {
-      press = { ...pos, id: event.pointerId, right, touch, slop, moved: false,
-        started: event.timeStamp, pan: touch ? null : startPan() };
-    }
-    // The chart library owns one-finger horizontal scrolling and two-finger pinch.
-    // Let the browser handle a vertical swipe anywhere on the empty plot.
-    if (!touch) {
-      event.preventDefault();
-      root.setPointerCapture(event.pointerId);
+      if (!pan) select(-1);
+      press = { ...pos, id: event.pointerId, touch, slop, moved: false, pan,
+        navigate: pan ? startPan() : null, startPoint: pan ? null : chartPoint(pos.x, pos.y) };
+      hover = draft && !pan ? press.startPoint : null;
+      requestRedraw();
     }
   }
-  function drag(event, pos) {
+  function dragEdit(pos) {
     if (!edit.moved && Math.hypot(pos.x - edit.x, pos.y - edit.y) < edit.slop) return;
     const source = linePoints(edit.original);
-    const startPrice = priceSeries.coordinateToPrice(edit.y);
-    const shift = Math.round((pos.x - edit.x) / timeAxis.options().barSpacing);
-    const index = edit.handle ? pointIndex(source[edit.handle.timeIndex]) + shift : 0;
-    const endPrice = priceAt(index, clamp(pos.y, 0, chart.paneSize(0).height - 1), !!edit.handle);
-    if (startPrice == null || endPrice == null || source.some((p) => pointIndex(p) == null)) return;
-    const points = source.map((p, i) => {
+    const fromPrice = priceSeries.coordinateToPrice(edit.y), toPrice = priceSeries.coordinateToPrice(pos.y);
+    if (fromPrice == null || toPrice == null || source.some(p => pointIndex(p) == null)) return;
+    const shift = (pos.x - edit.x) / timeAxis.options().barSpacing;
+    const points = source.map((point, i) => {
       const moveTime = !edit.handle || edit.handle.timeIndex === i;
       const movePrice = !edit.handle || edit.handle.priceIndex === i;
-      let price = p.price;
-      if (movePrice) price = edit.handle && flags.magnet ? endPrice : p.price + endPrice - startPrice;
-      return pointAt(pointIndex(p) + (moveTime ? shift : 0), price);
+      return pointAt(pointIndex(point) + (moveTime ? shift : 0), point.price + (movePrice ? toPrice - fromPrice : 0));
     });
-    if (edit.original.type === 'horizontalSegment') points[1].price = points[0].price;
     items[edit.index] = { ...edit.original, points };
-    // Keep the original horizontal-line representation in sync for older clients.
-    if (edit.original.type === 'horizontal') Object.assign(items[edit.index], points[0]);
     edit.moved = true;
     anchorHit = chartPoint(pos.x, pos.y);
     requestRedraw();
-    event.preventDefault();
   }
   function pointerMove(event) {
-    const pos = position(event);
-    if (edit?.id === event.pointerId) return drag(event, pos);
+    if (touches.has(event.pointerId)) {
+      touches.set(event.pointerId, position(event));
+      if (pinch && touches.size >= 2) return movePinch();
+    }
+    if (edit?.id === event.pointerId) return dragEdit(position(event, true));
     if (press?.id === event.pointerId) {
+      const pos = position(event, !press.pan);
       const dx = pos.x - press.x, dy = pos.y - press.y;
       if (!press.moved && Math.hypot(dx, dy) < press.slop) return;
       press.moved = true;
       if (press.pan) {
         root.setAttribute('data-panning', '');
-        press.pan(dx, dy);
+        press.navigate?.(dx, dy);
+        return;
       }
-      if (hover) { hover = null; requestRedraw(); }
-      return;
-    }
-    if (event.pointerType === 'touch' || !draft.length && tool === 'trend') return;
-    if (!ready() || selecting() || flags.hidden || flags.locked) return;
-    hover = inPane(event) ? chartPoint(pos.x, pos.y) : null;
-    requestRedraw();
-  }
-  async function askText(initial) {
-    const result = callbacks.requestText ? await callbacks.requestText(initial) : window.prompt('请输入文本', initial);
-    return typeof result === 'string' ? result.trim().slice(0, 160) : '';
-  }
-  async function place(pos) {
-    const point = chartPoint(pos.x, pos.y);
-    if (!point) return;
-    const points = [...draft, point];
-    if (points.length === 2 && pointIndex(points[0]) === pointIndex(point) &&
-        (tool === 'horizontalSegment' || points[0].price === point.price)) return;
-    if (points.length < anchorCounts[tool]) {
-      draft = points; hover = null;
-      requestRedraw();
-      return;
-    }
-    if (tool === 'horizontalSegment') points[1].price = points[0].price;
-    const line = { type: tool, points };
-    if (tool === 'trend') line.color = trendColor;
-    if (tool === 'horizontal') Object.assign(line, point);
-    if (tool === 'text') {
-      const ticket = ++version;
-      const text = await askText('');
-      if (ticket !== version) return;
-      if (!text) return setTool(cursor);
-      line.text = text;
-    }
-    items.push(line);
-    draft = []; hover = null;
-    if (!repeats()) {
-      setTool(cursor);
-      select(items.length - 1, pos);
+      hover = chartPoint(pos.x, pos.y);
+    } else {
+      if (!draft || !ready() || event.pointerType === 'touch') return;
+      const pos = position(event);
+      hover = inPane(event) ? chartPoint(pos.x, pos.y) : null;
     }
     requestRedraw();
-    save();
   }
   function pointerUp(event) {
-    if (edit?.id === event.pointerId) return finishEdit(event.type === 'pointerup');
-    if (!press || press.id !== event.pointerId) return;
-    const start = press;
-    finishPress();
-    if (event.type !== 'pointerup' || start.moved || !inPane(event)) return;
-    const pos = position(event);
-    if (Math.hypot(pos.x - start.x, pos.y - start.y) >= start.slop ||
-        (start.touch && event.timeStamp - start.started > 550)) return;
-    if (start.right) {
-      const hit = editingTool() && hitAt(pos.x, pos.y);
-      if (hit) select(hit.index, hit);
+    if (event.type === 'lostpointercapture' && event.target !== root) return;
+    if (touches.delete(event.pointerId) && pinch) {
+      if (touches.size >= 2) startPinch();
+      else if (!touches.size) pinch = null;
+    }
+    const commit = event.type === 'pointerup';
+    if (edit?.id === event.pointerId) {
+      if (commit) dragEdit(position(event, true));
+      finishEdit(commit);
       return;
     }
-    select(-1);
-    if (!selecting() && !flags.hidden && !flags.locked) void place(pos);
-  }
-  root.addEventListener('pointerdown', pointerDown, true);
-  root.addEventListener('pointermove', pointerMove);
-  for (const key of ['pointerup', 'pointercancel', 'lostpointercapture']) root.addEventListener(key, pointerUp);
-  root.addEventListener('pointerleave', () => {
-    if (hover) { hover = null; requestRedraw(); }
-  });
-  root.addEventListener('contextmenu', (event) => {
-    if (inPane(event)) event.preventDefault();
-  });
-  root.addEventListener('touchstart', (event) => {
-    if (edit && event.touches.length === 1) event.stopPropagation();
-  }, { capture: true, passive: true });
-  root.addEventListener('touchmove', (event) => {
-    if (!edit || event.touches.length !== 1) return;
-    if (event.cancelable) event.preventDefault();
-    event.stopPropagation();
-  }, { capture: true, passive: false });
-  root.addEventListener('dblclick', async (event) => {
-    if (!selecting() || flags.hidden || flags.locked) return;
-    const pos = position(event), hit = hitAt(pos.x, pos.y);
-    if (!hit || items[hit.index].type !== 'text') return;
-    event.preventDefault();
-    const ticket = ++version, before = items[hit.index].text;
-    const value = await askText(before);
-    if (value && value !== before && ticket === version && items[hit.index]?.text === before) {
-      items[hit.index].text = value; requestRedraw(); save();
+    if (press?.id !== event.pointerId) return;
+    const start = press;
+    const pos = position(event, true);
+    finishPress();
+    if (!commit) return;
+    const moved = start.moved || Math.hypot(pos.x - start.x, pos.y - start.y) >= start.slop;
+    if (start.pan) {
+      if (!moved && event.button === 2 && !draft) {
+        const hit = hitAt(pos.x, pos.y);
+        if (hit) select(hit.index, hit);
+      }
+      return;
     }
-  });
-  window.addEventListener('blur', cancelGesture);
-  function destroy() {
-    version++;
-    cancelGesture();
-    window.removeEventListener('blur', cancelGesture);
-    publishAnchor(null);
-  }
-  function themeChanged() {
-    applyCursor();
-    if (selected >= 0) callbacks.onDrawingSelection?.(style(items[selected]));
+    const first = draft || start.startPoint;
+    if (!first) return;
+    if (!draft && !moved) {
+      draft = first;
+    } else {
+      const end = chartPoint(pos.x, pos.y);
+      if (!end || pointIndex(first) === pointIndex(end) && first.price === end.price) return;
+      items.push({ type: tool, points: [first, end] });
+      draft = null;
+      save();
+    }
     requestRedraw();
   }
-  function cancelDrawing() {
-    setTool(draft.length ? tool : cursor);
+  root.style.touchAction = 'none';
+  root.addEventListener('pointerdown', pointerDown, true);
+  root.addEventListener('pointermove', pointerMove);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) root.addEventListener(type, pointerUp);
+  root.addEventListener('pointerleave', () => {
+    if (!press && !edit && hover) { hover = null; requestRedraw(); }
+  });
+  root.addEventListener('contextmenu', event => {
+    if (inPane(event)) event.preventDefault();
+  });
+  // The chart also listens to TouchEvents. A gesture handled by our pointer
+  // listeners must never reach its native scroll, pinch or long-press tracker.
+  for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    root.addEventListener(type, event => {
+      if (![...event.changedTouches].some(touch => inPane({
+        clientX: touch.clientX, clientY: touch.clientY, target: touch.target,
+      })) && !touches.size) return;
+      event.stopPropagation();
+    }, { capture: true, passive: true });
+  }
+  window.addEventListener('blur', cancelDrawing);
+  function destroy() {
+    cancelDrawing();
+    window.removeEventListener('blur', cancelDrawing);
   }
   setTool('trend');
-  return { update, setTool, cancelDrawing, setDrawingOptions, getDrawings, clearDrawings, setTrendStyle, deleteSelectedTrend,
-    cancelGesture, interacting: () => !!(press || edit || draft.length), themeChanged, destroy };
+  return { update, setTool, cancelDrawing, getDrawings, clearDrawings, deleteSelectedTrend, cancelGesture,
+    interacting: () => !!(press || edit || draft || touches.size), themeChanged: () => requestRedraw(), destroy };
 }

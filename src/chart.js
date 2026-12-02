@@ -1,4 +1,4 @@
-import { attachDrawings } from './drawing-layer.js?v=20261125gesture1';
+import { attachDrawings } from './drawing-layer.js?v=20261202draw';
 import {
   CandlestickSeries,
   ColorType,
@@ -397,10 +397,8 @@ export function createTradingChart(container, callbacks = {}) {
     zoom,
     setTool: drawing.setTool,
     cancelDrawing: drawing.cancelDrawing,
-    setDrawingOptions: drawing.setDrawingOptions,
     clearDrawings: drawing.clearDrawings,
     getDrawings: drawing.getDrawings,
-    setTrendStyle: drawing.setTrendStyle,
     deleteSelectedTrend: drawing.deleteSelectedTrend,
     destroy,
   };

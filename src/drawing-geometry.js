@@ -9,6 +9,38 @@ const fibLevels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const directions = { arrowUp: [0, -1], arrowDown: [0, 1], arrowLeft: [-1, 0], arrowRight: [1, 0] };
 const interpolate = (a, b, t) => ({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
 
+export function drawingColor(line, palette) {
+  if (line.type === 'rectangle') return palette.level;
+  if (line.type === 'trend') {
+    const [a, b] = line.points || [];
+    if (b?.price > a?.price) return palette.up;
+    if (b?.price < a?.price) return palette.down;
+    return palette.axis;
+  }
+  return /^#[0-9a-f]{6}$/i.test(line.color) ? line.color : palette.drawing;
+}
+
+function trendPercent(a, b) {
+  if (!a.price) return '涨跌幅 —';
+  const delta = b.price - a.price;
+  const magnitude = (Math.abs(delta / a.price) * 100).toFixed(2);
+  return (delta > 0 ? '+' : delta < 0 ? '−' : '') + magnitude + '%';
+}
+
+// The caller supplies only the displayed chart bars revealed so far. Never read
+// a finer-period series or count empty space beyond the last bar.
+function rangeStats(start, end, bars) {
+  const first = Math.max(0, Math.round(Math.min(start, end)));
+  const last = Math.min(bars.length - 1, Math.round(Math.max(start, end)));
+  if (last < first) return { count: 0 };
+  let high = -Infinity, low = Infinity;
+  for (let i = first; i <= last; i++) {
+    high = Math.max(high, bars[i].high);
+    low = Math.min(low, bars[i].low);
+  }
+  return { count: last - first + 1, high, low };
+}
+
 function clipped(a, b, pane, from = 0, to = 1) {
   if (a.x === b.x && a.y === b.y) return null;
   for (const [key, max] of [['x', pane.width], ['y', pane.height]]) {
@@ -32,7 +64,7 @@ export function nearestOnSegment(x, y, [a, b]) {
   return { distance: Math.hypot(x - point.x, y - point.y), t, point };
 }
 
-export function drawingShape(line, points, pane, precision) {
+export function drawingShape(line, points, pane, precision, bars, measureText) {
   const paths = [], labels = [], fills = [];
   const handles = points.map((p, i) => ({ ...p, timeIndex: i, priceIndex: i }));
   const [a, b, c] = points;
@@ -47,6 +79,14 @@ export function drawingShape(line, points, pane, precision) {
   }
   function label(pos, text, dx = 0, dy = -5) {
     labels.push({ x: pos.x + dx, y: pos.y + dy, text });
+  }
+  // Keep each measurement inside the plotting pane, including when one of its
+  // anchors is offscreen. The renderer uses a 12px font with a 16px label box.
+  function caption(lines, x, y, centered = false) {
+    const width = Math.max(...lines.map(measureText));
+    const left = Math.max(4, Math.min(x - (centered ? width / 2 : 0), pane.width - width - 4));
+    const baseline = Math.max(15, Math.min(y, pane.height - 6 - (lines.length - 1) * 17));
+    lines.forEach((text, i) => labels.push({ x: left, y: baseline + i * 17, text }));
   }
   const edgeX = { x: pane.width, y: a.y };
   const horizontal = () => path({ x: 0, y: a.y }, edgeX);
@@ -66,6 +106,22 @@ export function drawingShape(line, points, pane, precision) {
     label(a, line.text || '文本', 2, 0);
   } else if (b) {
     switch (type) {
+      case 'trend': {
+        const segment = clipped(a, b, pane);
+        if (!segment) break;
+        paths.push(segment);
+        const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+        const size = Math.min(10, length * 0.30), ux = dx / length, uy = dy / length;
+        for (const [tip, direction] of [[a, 1], [b, -1]]) {
+          for (const side of [-1, 1]) {
+            path(tip, { x: tip.x + size * (direction * ux - side * 0.48 * uy),
+              y: tip.y + size * (direction * uy + side * 0.48 * ux) });
+          }
+        }
+        const mid = interpolate(...segment, 0.5);
+        caption([trendPercent(a, b)], mid.x, mid.y - 8, true);
+        break;
+      }
       case 'extended': path(a, b, -Infinity, Infinity); break;
       case 'ray': path(a, b, 0, Infinity); break;
       case 'horizontalSegment':
@@ -79,6 +135,23 @@ export function drawingShape(line, points, pane, precision) {
         polygon([a, topRight, b, bottomLeft]);
         handles.push({ ...topRight, timeIndex: 1, priceIndex: 0 }, { ...bottomLeft, timeIndex: 0, priceIndex: 1 });
         if (type === 'measure') label(interpolate(a, b, 0.5), measurement(a, b, precision), 3);
+        if (type === 'rectangle') {
+          const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
+          if (left > pane.width || top > pane.height || Math.max(a.x, b.x) < 0 || Math.max(a.y, b.y) < 0) break;
+          const { count, high, low } = rangeStats(a.index, b.index, bars);
+          const lines = [];
+          function addRow(...columns) {
+            const text = columns.join(' · ');
+            lines.push(...(measureText(text) <= pane.width - 8 ? [text] : columns));
+          }
+          const countText = count + ' 根 K 线';
+          if (count) {
+            const amplitude = low > 0 ? ((high - low) / low * 100).toFixed(2) + '%' : '—';
+            addRow(countText, '振幅 ' + amplitude);
+            addRow('最高 ' + high.toFixed(precision), '最低 ' + low.toFixed(precision));
+          } else lines.push(countText);
+          caption(lines, Math.max(0, left) + 6, Math.max(0, top) + 17);
+        }
         break;
       }
       case 'fib':
