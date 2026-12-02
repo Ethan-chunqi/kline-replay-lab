@@ -15,7 +15,7 @@
     <title>训练的大鲨鱼 · 实时交易与历史训练</title>
     <meta name="description" content="查看比特币、股指期货与全球指数行情，使用模拟账户进行实时交易或历史 K 线回放训练。" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css?v=20261202mean" />
+    <link rel="stylesheet" href="./style.css?v=20261202hand" />
     <link rel="stylesheet" href="./journal.css?v=20261124" />
     <link rel="stylesheet" href="./trade-history.css?v=20261124trend3" />
   </head>
@@ -95,6 +95,7 @@
           </div>
           <div class="draw-bar">
             <div id="drawingTools" class="draw-modes" role="group" aria-label="图表绘图工具">
+              <button type="button" data-tool="pan" aria-pressed="false" title="小手平移"><i data-i="hand"></i>小手</button>
               <button type="button" data-tool="trend" aria-pressed="true"><i data-i="trend"></i>画线</button>
               <button type="button" data-tool="rectangle" aria-pressed="false"><i data-i="rectangle"></i>框选测量</button>
             </div>
@@ -105,7 +106,7 @@
           </div>
           <div class="chart-readings">
             <div class="ohlc" id="ohlc"></div>
-            <span class="chart-convention"><span class="mouse-guide">右键拖动平移 · 滚轮缩放　</span>红涨 · 绿跌</span>
+            <span class="chart-convention"><span class="mouse-guide">滚轮缩放　</span>红涨 · 绿跌</span>
           </div>
           <div class="plot-body">
             <div id="plot">
@@ -268,6 +269,6 @@
       <div id="dialogBody"></div>
     </dialog>
     <div id="toast" aria-live="polite" role="status"></div>
-    <script type="module" src="./src/app.js?v=20261202mean"></script>
+    <script type="module" src="./src/app.js?v=20261202hand"></script>
   </body>
 </html>

@@ -15,6 +15,7 @@ const paths = {
   settings:
     '<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
   cross: '<circle cx="12" cy="12" r="5"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
+  hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11 3.5a1.5 1.5 0 0 1 3 0V11 5a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v6.5c0 4.3-2.8 7-7 7-2.5 0-4.2-.9-6-3.1l-3.8-4.8a1.6 1.6 0 0 1 2.3-2.2L8 14z"/>',
   pointer: '<path d="M6 3l13 12-7 .1-3.9 5z"/>',
   extended: '<path d="m2 21 20-18"/><circle cx="7" cy="16.5" r="1.8"/><circle cx="16.7" cy="7.8" r="1.8"/>',
   horizontalSegment: '<path d="M5 12h14"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/>',

@@ -1767,9 +1767,21 @@ html[data-theme='dark'] #toast {
   -webkit-user-select: none;
   user-select: none;
 }
+#plot [data-drawing-tool="pan"]:not([data-panning]) tr:first-child td:nth-last-child(2) canvas {
+  cursor: grab !important;
+}
+#plot [data-drawing-tool][data-panning] canvas,
 #plot [data-panning],
 #plot [data-panning] * {
   cursor: grabbing !important;
+}
+.delete-marquee {
+  position: absolute;
+  z-index: 4;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px dashed var(--red, #cc4351);
+  background: rgb(198 64 74 / 10%);
 }
 .drawing-average {
   position: absolute;
@@ -1819,7 +1831,7 @@ html[data-theme='dark'] #toast {
 }
 .trend-quick-delete svg { width: 14px; height: 14px; }
 @media (pointer: coarse) {
-  .trend-quick-delete { --button-height: 40px; --button-width: 70px; }
+  .trend-quick-delete { --button-height: 44px; --button-width: 76px; }
 }
 .practice-range {
   padding: 6px 14px;

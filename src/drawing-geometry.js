@@ -65,7 +65,7 @@ export function nearestOnSegment(x, y, [a, b]) {
 
 export function drawingShape(line, points, pane, precision, bars, measureText) {
   const paths = [], labels = [], fills = [];
-  let trendDirection = 'axis';
+  let trendDirection = 'axis', trendCenter = null;
   const handles = points.map((p, i) => ({ ...p, timeIndex: i, priceIndex: i }));
   const [a, b, c] = points;
   const { type } = line;
@@ -118,14 +118,16 @@ export function drawingShape(line, points, pane, precision, bars, measureText) {
               y: tip.y + size * (direction * uy + side * 0.48 * ux) });
           }
         }
-        const mid = interpolate(...segment, 0.5);
+        const mid = interpolate(a, b, 0.5);
+        if (mid.x >= 0 && mid.x <= pane.width && mid.y >= 0 && mid.y <= pane.height) trendCenter = mid;
+        const captionAt = trendCenter || interpolate(...segment, 0.5);
         const change = trendPercentChange(a.x, a.price, b.x, b.price);
         // A zero base still has a direction, even though its percentage is undefined.
         const direction = change ?? (Math.sign(dx) * (b.price - a.price));
         trendDirection = direction > 0 ? 'up' : direction < 0 ? 'down' : 'axis';
         const sign = direction > 0 ? '+' : direction < 0 ? '−' : '';
         const percent = change === null ? '涨跌幅 —' : sign + Math.abs(change).toFixed(2) + '%';
-        caption([percent], mid.x, mid.y - 8, true);
+        caption([percent], captionAt.x, captionAt.y + (captionAt.y < 24 ? 19 : -8), true);
         break;
       }
       case 'extended': path(a, b, -Infinity, Infinity); break;
@@ -195,7 +197,7 @@ export function drawingShape(line, points, pane, precision, bars, measureText) {
         if (type === 'infoLine') label(interpolate(a, b, 0.5), measurement(a, b, precision), 3);
     }
   }
-  return { paths, handles, labels, fills, trendDirection };
+  return { paths, handles, labels, fills, trendDirection, trendCenter };
 }
 
 function measurement(a, b, precision) {

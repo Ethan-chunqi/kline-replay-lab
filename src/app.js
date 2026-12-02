@@ -21,12 +21,12 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261202mean';
+import { createTradingChart } from './chart.js?v=20261202hand';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202mean';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202hand';
 import { openStorage } from './storage.js?v=20261124range2';
-import { icon } from './icons.js?v=20261124';
-import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202mid';
+import { icon } from './icons.js?v=20261202hand';
+import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202hand';
 import { renderExposure } from './exposure-display.js';
 import { renderTradeHistory } from './trade-history-view.js?v=20261124live2';
 
@@ -339,7 +339,7 @@ function activate(next) {
   elements('protection').open = false;
   elements('speed').value = s.speed || '1';
   elements('chartPanel').classList.remove('expanded');
-  chart.setTool('trend');
+  chart.cancelDrawing();
   setView('terminal');
   if (s.live) {
     if (market.continuous) startBitcoinStream();
@@ -379,7 +379,7 @@ async function openWorkspace(live, marketId) {
     !!item.live === live && availableMarket(item.marketId) && (!marketId || item.marketId === marketId)
   ).sort((a, b) => b.updated - a.updated)[0];
   if (recent) {
-    if (s === recent) { chart.setTool('trend'); setView('terminal'); }
+    if (s === recent) { chart.cancelDrawing(); setView('terminal'); }
     else await activate(recent);
     return;
   }
@@ -1352,7 +1352,7 @@ async function choosePeriod(desired) {
         const available = frameChoices.find((o) => o.display === desired);
         if (available) {
           s.period = available.id;
-          chart.setTool('trend');
+          chart.cancelDrawing();
           render();
           save();
         } else {
@@ -1403,7 +1403,7 @@ async function choosePeriod(desired) {
       if (!option) return;
       s.period = option.id;
     }
-    chart.setTool('trend');
+    chart.cancelDrawing();
     render();
     save();
   } catch (err) {
@@ -1413,7 +1413,7 @@ async function choosePeriod(desired) {
       s.period = available.id;
       s.feed.limitedPeriod = desired;
       if (s.feed.quoteOnly) s.feed.desiredDisplay = desired;
-      chart.setTool('trend');
+      chart.cancelDrawing();
       render();
       save();
       notify('已按当前已有的 ' + bars.length + ' 根' + periodLabel(s.base) + ' K 线合成。');
@@ -2302,6 +2302,7 @@ function initChart() {
       if (average.style.left !== center) average.style.left = center;
       if (average.hidden) average.hidden = false;
     },
+    onDrawingsErased: (count) => notify('已删除 ' + count + ' 个标注，可撤销'),
     onDrawingAnchor: (point) => {
       quickDelete.hidden = !point;
       if (!point) return;
