@@ -190,8 +190,13 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     if (p.x < 0 || p.y < 0 || p.x > pane.width || p.y > pane.height) return null;
     return { x: Math.round(p.x), y: Math.round(p.y), width: pane.width, height: pane.height };
   }
-  function paint(ctx, line, shape, showHandles, preview) {
-    const { color, width, pattern } = style(line, shape);
+  function paint(ctx, line, shape, showHandles, preview, change, mean) {
+    const { color: normalColor, width, pattern } = style(line, shape);
+    const threshold = 2 * mean;
+    // Allow floating-point roundoff at the inclusive threshold, before formatting percentages.
+    const largeSwing = change !== null && threshold > 0 &&
+      Math.abs(change) >= threshold * (1 - 4 * Number.EPSILON);
+    const color = largeSwing ? palette().largeSwing : normalColor;
     ctx.save();
     ctx.lineWidth = width;
     ctx.lineCap = 'round';
@@ -244,15 +249,17 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     draw(target) {
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         let anchor = null, count = 0, total = 0;
+        const changes = items.map(lineChange);
+        for (const change of changes) {
+          if (change === null) continue;
+          total += Math.abs(change);
+          count++;
+        }
+        const mean = count ? total / count : null;
         items.forEach((line, i) => {
-          const change = lineChange(line);
-          if (change !== null) {
-            total += Math.abs(change);
-            count++;
-          }
           const shape = geometry(line, mediaSize);
           if (!shape) return;
-          paint(context, line, shape, selected === i, false);
+          paint(context, line, shape, selected === i, false, changes[i], mean);
           if (i === selected) anchor = editorAnchor(shape, mediaSize);
         });
         const start = draft || press?.startPoint;
@@ -260,10 +267,14 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
           const points = hover ? [start, hover] : [start];
           const preview = { type: tool, points };
           const shape = geometry(preview, mediaSize);
-          if (shape) paint(context, preview, shape, !hover, true);
+          if (shape) {
+            const change = lineChange(preview);
+            const projectedMean = change === null ? mean : (total + Math.abs(change)) / (count + 1);
+            paint(context, preview, shape, !hover, true, change, projectedMean);
+          }
         }
         publishAnchor(anchor);
-        callbacks.onDrawingAverage?.(count ? total / count : null, mediaSize.width);
+        callbacks.onDrawingAverage?.(mean, mediaSize.width);
       });
     },
   };

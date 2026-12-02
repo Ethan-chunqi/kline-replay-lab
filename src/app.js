@@ -21,9 +21,9 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261202hand';
+import { createTradingChart } from './chart.js?v=20261202purple';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202hand';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202purple';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261202hand';
 import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202hand';

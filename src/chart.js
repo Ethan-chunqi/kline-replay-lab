@@ -1,4 +1,4 @@
-import { attachDrawings } from './drawing-layer.js?v=20261202hand';
+import { attachDrawings } from './drawing-layer.js?v=20261202purple';
 import {
   CandlestickSeries,
   ColorType,
@@ -19,6 +19,7 @@ const PALETTES = {
     up: '#c53342',
     upBody: '#ffffff',
     down: '#128061',
+    largeSwing: '#7839b7',
     drawing: '#17787f',
     crosshair: '#708597',
     crosshairLabel: '#536477',
@@ -36,6 +37,7 @@ const PALETTES = {
     up: '#ff3d3b',
     upBody: '#ff3d3b',
     down: '#43bc7c',
+    largeSwing: '#c69cff',
     drawing: '#e5443c',
     crosshair: '#888888',
     crosshairLabel: '#4d4d4d',
