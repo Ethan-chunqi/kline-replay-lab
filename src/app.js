@@ -1,5 +1,5 @@
 import { MARKETS, generateBars } from './market.js?v=20261124range2';
-import { timeframeOptions, periodBars, executionTime, nextDisplayCursor, exchangeClock, tradingWindows } from './periods.js?v=20261120b';
+import { chartPeriods, timeframeOptions, periodBars, executionTime, nextDisplayCursor, exchangeClock, tradingWindows } from './periods.js?v=20261202';
 import { anchoredScenario, SNAPSHOT_QUOTES } from './anchor.js';
 import { pickRandomStart, visitedBarRanges } from './random-period.js?v=20261120b';
 import { replayCatalog, readHistoricalPeriod } from './replay-library.js?v=20261124';
@@ -23,7 +23,7 @@ import {
 } from './engine.js?v=20261124';
 import { createTradingChart } from './chart.js?v=20261125drag';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261125drag';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261124';
 import { createDrawingToolbar } from './drawing-toolbar.js?v=20261125drag';
@@ -107,23 +107,8 @@ const formatQty = (value) => market.quantityDecimals ? number(value, market.quan
 const quoteSource = (id) => byId(id)?.continuous ? '币安'
   : (s?.live && s.marketId === id ? s.liveQuote?.providerName : null) || watch.get(id)?.quote?.providerName || '东方财富';
 const defaultKind = (id) => domestic(id) || id === 'btcPerp' ? 'future' : 'spot';
-const baseIDs = ['1m', '3m', '5m', '10m', '15m', '30m', '1H', '2H', '4H', '1D', '1W', '1M', '1Q', '1Y'];
-const baseNames = [
-  '1分',
-  '3分',
-  '5分',
-  '10分',
-  '15分',
-  '30分',
-  '1小时',
-  '2小时',
-  '4小时',
-  '日线',
-  '周线',
-  '月线',
-  '季线',
-  '年线',
-];
+const periodLabels = new Map(chartPeriods.map(({ id, label }) => [id, label]));
+const periodLabel = (id) => periodLabels.get(id) || id;
 for (const i of all('[data-i]')) i.innerHTML = icon(i.dataset.i);
 const leverageSelect = elements('perpLeverage');
 for (let n = 1; n <= 100; n++) leverageSelect.add(new Option(n + '×', String(n)));
@@ -331,7 +316,8 @@ function activate(next) {
   delete s.indicators;
   market = displayMarket();
   bars = getBars(s);
-  frameChoices = timeframeOptions(s.base, bars, market.region);
+  updateFrameChoices(s.period);
+  if (s.feed?.preferredDisplay && !periodLabels.has(s.feed.preferredDisplay)) delete s.feed.preferredDisplay;
   activeDays = s.live ? [] : tradingDates(bars, s.marketId).days;
   const range = elements('practiceRange');
   range.hidden = s.live;
@@ -341,7 +327,6 @@ function activate(next) {
     range.textContent = (coverage ? '可抽年份 ' + coverage + '　·　' : '') +
       '本段行情 ' + day(bars[0]) + ' 至 ' + day(bars.at(-1));
   }
-  if (!frameChoices.some((x) => x.id === s.period)) s.period = 'BASE';
   side = 'buy';
   tab = 'position';
   elements('orderType').value = 'market';
@@ -463,8 +448,8 @@ async function switchMarket(id, requestedPeriod) {
   if (past) {
     await activate(past);
     if (s !== past) return;
-    const option = frameChoices.find((item) => effectivePeriod(item.id) === display);
-    if (effectivePeriod(s.period) !== display && (option || s.live)) await choosePeriod(option?.id || display);
+    const option = frameChoices.find((item) => item.display === display);
+    if (effectivePeriod(s.period) !== display && (option || s.live)) await choosePeriod(display);
     else if (s.feed) {
       const wanted = effectivePeriod(s.period) === display ? undefined : display;
       if (s.feed.preferredDisplay !== wanted) {
@@ -482,8 +467,7 @@ async function switchMarket(id, requestedPeriod) {
   renderMarkets();
   const name = humanName(target.name);
   notify('正在打开' + name + (live ? '最新行情…' : '历史回放…'));
-  const base = ['1D', '1W', '1M', '1Q', '1Y'].includes(display) ? '1D' :
-    ['1m', '3m'].includes(display) ? '1m' : '5m';
+  const base = display === '1D' ? '1D' : '5m';
   const options = { marketId: id, kind, base, period: display === base ? 'BASE' : display, archiveYear: year, preferCompleteWindow:!requestedPeriod };
   async function open(useLive) {
     request.version = loadVersion + 1;
@@ -496,7 +480,7 @@ async function switchMarket(id, requestedPeriod) {
     await open(live);
     if (!isCurrent() || s.marketId !== id) return;
     const actual = effectivePeriod(s.period);
-    const changed = actual !== display ? ' · ' + (baseNames[baseIDs.indexOf(actual)] || actual) : '';
+    const changed = actual !== display ? ' · ' + periodLabel(actual) : '';
     notify('已打开' + name + (s.live ? '最新行情' : '历史回放') + changed);
   } catch (error) {
     if (isCurrent() && request.version === loadVersion) notify('未能打开' + name + '：' + error.message);
@@ -550,7 +534,7 @@ function historicalCard(id, active) {
   if (!cardRanges.has(key)) {
     const catalog = replayCatalog(id, kind, display);
     const years = selectedArchiveYear() === 'auto' ? catalog.years.filter((year) => year < thisYear) : catalog.years;
-    const interval = baseNames[baseIDs.indexOf(catalog.base)] || catalog.base;
+    const interval = periodLabel(catalog.base);
     cardRanges.set(key, {
       symbol, value: years.length ? years[0] + '–' + years.at(-1) : '—',
       stamp: interval + '历史 · 可选年份', change: null,
@@ -607,9 +591,6 @@ function renderMarkets() {
   });
   for (const [id, button] of current) if (!ids.includes(id)) button.remove();
 }
-function baseLabel() {
-  return baseNames[baseIDs.indexOf(s.base)] || '原周期';
-}
 function writeOhlc(bar) {
   if (!bar) return;
   elements('ohlc').innerHTML =
@@ -658,7 +639,7 @@ function visibleCandles() {
   return result;
 }
 function renderChart() {
-  aggregated = visibleCandles();
+  aggregated = frameChoices.length ? visibleCandles() : [];
   const a = s.account,
     p = a.position;
   const levels = [];
@@ -692,7 +673,8 @@ function renderChart() {
     precision: market.precision,
   });
   elements('drawingCount').textContent = (s.drawings[currentDrawingKey()]?.length || 0) + ' 条';
-  writeOhlc(aggregated.at(-1));
+  if (aggregated.length) writeOhlc(aggregated.at(-1));
+  else elements('ohlc').textContent = '此存档的行情比日线更粗，无法绘制当前周期。';
 }
 function table(head, rows) {
   return (
@@ -1311,70 +1293,42 @@ async function randomPeriod() {
     if (randomBusy === version) { randomBusy = false; renderPlay(); }
   }
 }
-const shortcuts = ['5m', '30m', '1D'];
-function effectivePeriod(p) {
-  return p === 'BASE' ? s.base : p;
+function updateFrameChoices(preferred) {
+  frameChoices = timeframeOptions(s.base, bars);
+  const choice = frameChoices.find((option) => option.id === preferred || option.display === preferred);
+  s.period = choice?.id ?? frameChoices[0]?.id ?? 'BASE';
+  if (!choice && s.feed) delete s.feed.resolutionNote;
+}
+function effectivePeriod(period) {
+  if (period !== 'BASE') return period;
+  return frameChoices.find((option) => option.id === 'BASE')?.display ?? '5m';
+}
+function liveSource(marketId, display) {
+  // Stock feeds have no native two-hour candles. Half-hour bars also align across lunch breaks.
+  return display === '2H' && !byId(marketId).continuous ? '30m' : display;
 }
 function renderPeriods() {
   renderYearPicker();
-  const options = s.live
-    ? baseIDs.map((id, i) => ({ id: id === s.base ? 'BASE' : id, label: baseNames[i] }))
-    : frameChoices;
-  const highlighted = options.find((o) => o.id === s.period);
-  const buttons = shortcuts.map((id) => {
-    const label = baseNames[baseIDs.indexOf(id)];
-    // A CSV's native interval has the internal id BASE but exposes the inferred label.
-    const option = options.find((o) => o.label === label);
-    const active = !!option && option.id === s.period;
-    const state = option ? 'data-period="' + option.id + '"' : s.feed
-      ? 'data-unavailable-period="' + label + '" title="查看这个周期的行情范围"'
-      : 'disabled title="原始行情不支持此周期"';
-    return (
-      '<button ' +
-      state +
-      ' aria-pressed="' +
-      active +
-      '" class="' +
-      (active ? 'active' : '') +
-      '">' +
-      label +
-      (periodLoad?.session === s && periodLoad.display === id ? '…' : '') +
-      '</button>'
-    );
-  });
-  const showExtra =
-    highlighted && !shortcuts.some((id) => baseNames[baseIDs.indexOf(id)] === highlighted.label);
-  const select =
-    '<select id="allPeriods" aria-label="所有K线周期"><option value="">更多周期</option>' +
-    options
-      .map(
-        (o) =>
-          '<option value="' +
-          o.id +
-          '"' +
-          (showExtra && o.id === s.period ? ' selected' : '') +
-          '>' +
-          o.label +
-          '</option>',
-      )
-      .join('') +
-    '</select>';
-  const markup = buttons.join('') + select;
-  if (lastPeriodMarkup !== markup) {
+  const markup = chartPeriods.map(({ id, label }) => {
+    const option = frameChoices.find((item) => item.display === id);
+    const active = option?.id === s.period;
+    const state = option || s.live ? 'data-period="' + id + '"' : 'disabled title="原始行情不支持此周期"';
+    const pending = periodLoad?.session === s && periodLoad.display === id;
+    return '<button type="button" ' + state + ' aria-pressed="' + active + '" class="' +
+      (active ? 'active' : '') + '">' + label + (pending ? '…' : '') + '</button>';
+  }).join('');
+  if (markup !== lastPeriodMarkup) {
     lastPeriodMarkup = markup;
     elements('periodButtons').innerHTML = markup;
-  } else {
-    const field = elements('allPeriods');
-    const value = showExtra ? s.period : '';
-    if (field.value !== value) field.value = value;
   }
 }
 function currentDrawingKey(period = s.period) {
   return s.live ? 'live:' + effectivePeriod(period) : period;
 }
-async function choosePeriod(period) {
+async function choosePeriod(desired) {
+  if (!periodLabels.has(desired)) return;
   if (marketLoad?.origin === s) {
-    await switchMarket(marketLoad.id, effectivePeriod(period));
+    await switchMarket(marketLoad.id, desired);
     return;
   }
   if (loadBusy) {
@@ -1383,7 +1337,6 @@ async function choosePeriod(period) {
     return;
   }
   const instance = s;
-  const desired = effectivePeriod(period);
   if (s.feed) delete s.feed.preferredDisplay;
   const version = ++loadVersion;
   periodLoad?.controller.abort();
@@ -1392,15 +1345,12 @@ async function choosePeriod(period) {
     // For the live board ask for native historical depth at the requested resolution.
     // A replay always stays on the same instrument, dataset, and cursor.
     if (s.live) {
-      let source =
-        { '3m': '1m', '10m': '5m', '2H': '1H', '4H': '1H', '1W': '1D', '1M': '1D', '1Q': '1D', '1Y': '1D' }[
-          desired
-        ] || desired;
-      if (['5m', '10m', '15m', '30m', '1H', '2H', '4H'].includes(desired) && s.base === '5m' && s.feed.depth?.complete) source = '5m';
+      const reuseFiveMinuteBars = desired !== '1D' && s.base === '5m' && s.feed.depth?.complete;
+      const source = reuseFiveMinuteBars ? s.base : liveSource(s.marketId, desired);
       if (source !== s.base) {
         const controller = new AbortController();
         periodLoad = { session: s, display: desired, version, controller };
-        const available = frameChoices.find((o) => effectivePeriod(o.id) === desired);
+        const available = frameChoices.find((o) => o.display === desired);
         if (available) {
           s.period = available.id;
           chart.setTool('trend');
@@ -1409,7 +1359,7 @@ async function choosePeriod(period) {
         } else {
           renderPeriods();
         }
-        notify('正在读取' + (baseNames[baseIDs.indexOf(desired)] || desired) + '行情…');
+        notify('正在读取' + periodLabel(desired) + '行情…');
         const feed = await loadChartFeed(s.marketId, source, {
           contract: s.feed.kind === 'future' ? s.feed.symbol : 'index',
           limit: source === '1D' ? 5000 : 720, tradeDays: requestedTradeDays,
@@ -1442,31 +1392,35 @@ async function choosePeriod(period) {
             bars.findIndex((b) => b.time === oldStartTime),
           ),
         );
-        frameChoices = timeframeOptions(source, bars, market.region);
+        frameChoices = timeframeOptions(source, bars);
       }
       delete s.feed.limitedPeriod;
       delete s.feed.resolutionNote;
       s.period = desired === s.base ? 'BASE' : desired;
+      if (s.feed.quoteOnly) s.feed.desiredDisplay = desired;
+      else delete s.feed.desiredDisplay;
     } else {
-      if (!frameChoices.some((x) => x.id === period)) return;
-      s.period = period;
+      const option = frameChoices.find((item) => item.display === desired);
+      if (!option) return;
+      s.period = option.id;
     }
     chart.setTool('trend');
     render();
     save();
   } catch (err) {
     if (s !== instance || version !== loadVersion) return;
-    const available = frameChoices.find((o) => effectivePeriod(o.id) === desired);
+    const available = frameChoices.find((o) => o.display === desired);
     if (s.live && available) {
       s.period = available.id;
       s.feed.limitedPeriod = desired;
+      if (s.feed.quoteOnly) s.feed.desiredDisplay = desired;
       chart.setTool('trend');
       render();
       save();
-      notify('已按当前已有的 ' + bars.length + ' 根' + baseLabel() + ' K 线合成。');
+      notify('已按当前已有的 ' + bars.length + ' 根' + periodLabel(s.base) + ' K 线合成。');
     } else {
       renderPeriods();
-      notify((baseNames[baseIDs.indexOf(desired)] || desired) + '行情暂不可用。');
+      notify(periodLabel(desired) + '行情暂不可用。');
     }
   } finally {
     if (periodLoad?.version === version) {
@@ -1591,6 +1545,9 @@ async function startFeed({
       if (s === next && archived.display !== desired) notify('该市场所选历史年份提供日线，已打开同一指数的日线回放。');
       return;
     }
+    const desiredDisplay = period === 'BASE' ? base : period;
+    base = liveSource(marketId, base);
+    period = desiredDisplay === base ? 'BASE' : desiredDisplay;
     const request = {
       tradeDays: requestedTradeDays,
       contract: kind === 'future' ? 'active' : 'index',
@@ -1639,7 +1596,7 @@ async function startFeed({
           } catch { signal?.throwIfAborted(); }
         }
         if (daily?.bars.length >= 30) {
-          resolutionNote = (baseNames[baseIDs.indexOf(base)] || base) + ' K 线暂时无法取得，已显示日线';
+          resolutionNote = periodLabel(desiredDisplay) + ' K 线暂时无法取得，已显示日线';
           base = '1D';
           period = 'BASE';
           dataset = daily;
@@ -1648,6 +1605,7 @@ async function startFeed({
           if (![q.open, q.high, q.low].every((v) => Number.isFinite(v) && v > 0)) throw err;
           quoteOnly = true;
           base = '1D';
+          period = 'BASE';
           dataset = {
             quote: q,
             name: q.name,
@@ -1673,8 +1631,7 @@ async function startFeed({
     if (version !== loadVersion) return;
     if (preferCompleteWindow && !dataset.depth?.complete && base === '5m' &&
         ['ndx', 'spx', 'hsi'].includes(marketId)) {
-      const requested = period === 'BASE' ? '5m' : period;
-      const alternative = marketId === 'hsi' ? '1D' : ['30m','1H'].includes(requested) ? requested : '15m';
+      const alternative = marketId === 'hsi' ? '1D' : '30m';
       try {
         const wider = await loadChartFeed(marketId, alternative, {...request, limit:alternative === '1D' ? 5000 : 720});
         signal?.throwIfAborted();
@@ -1682,9 +1639,9 @@ async function startFeed({
         if (wider.depth?.complete && wider.symbol === dataset.symbol) {
           dataset = wider;
           base = alternative;
-          period = 'BASE';
+          period = alternative === '30m' && desiredDisplay === '2H' ? '2H' : 'BASE';
           quoteOnly = false;
-          resolutionNote = '5 分钟历史不足 20 个交易日，已显示' + (alternative === '1D' ? '日线' : baseNames[baseIDs.indexOf(alternative)] + ' K 线');
+          resolutionNote = '5 分钟历史不足 20 个交易日，已显示' + periodLabel(period === 'BASE' ? base : period);
           rememberHistory(marketId, base, wider);
         }
       } catch { signal?.throwIfAborted(); }
@@ -1698,6 +1655,7 @@ async function startFeed({
       kind,
       quoteOnly,
       desiredBase,
+      desiredDisplay: quoteOnly ? desiredDisplay : undefined,
       depth: dataset.depth,
       resolutionNote,
       historySource: dataset.historySource || quoteSource(marketId),
@@ -1893,7 +1851,6 @@ async function refreshChartHistory(session, force) {
     bars = session.customBars;
     session.cursor = bars.length - 1;
     session.start = Math.min(session.start, session.cursor);
-    if (changingBase) session.period = 'BASE';
     session.feed.quoteOnly = false;
     session.feed.historyCached = false;
     session.feed.historySource = data.historySource || quoteSource(s.marketId);
@@ -1904,7 +1861,9 @@ async function refreshChartHistory(session, force) {
       );
     }
     session.lastHistoryFetch = Date.now();
-    frameChoices = timeframeOptions(base, bars, market.region);
+    const preferred = changingBase ? (session.feed.desiredDisplay || base) : session.period;
+    updateFrameChoices(preferred);
+    delete session.feed.desiredDisplay;
     if (changingBase && market.continuous) startBitcoinStream();
     if (view === 'terminal' && !workspaceRequest) render();
     void save();
@@ -2000,7 +1959,6 @@ document.addEventListener('change', (event) => {
     } catch (error) { notify(error.message); }
     renderTicket();
   }
-  if (event.target.id === 'allPeriods' && event.target.value) choosePeriod(event.target.value);
   if (event.target.id === 'archiveYear' && s) {
     setArchiveYear(event.target.value);
     // A second choice while a jump is loading supersedes the first choice.
@@ -2236,9 +2194,7 @@ document.addEventListener('click', (event) => {
     if (btn.closest('#drawingTools')) return;
     if (d.action) action(d.action);
     else if (d.market) switchMarket(d.market);
-    else if (d.unavailablePeriod) {
-      notify('本段基础行情为' + baseLabel() + '。要看' + d.unavailablePeriod + '，可在「新建训练」选择分钟行情。');
-    } else if (d.period) {
+    else if (d.period) {
       choosePeriod(d.period);
     } else if (d.side) {
       side = d.side;

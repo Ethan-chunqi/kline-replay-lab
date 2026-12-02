@@ -1,25 +1,17 @@
 import { aggregateBars, mapToPeriod } from './import.js';
 
-const intervals = [
-  ['1m', 1, '1分'],
-  ['3m', 3, '3分'],
-  ['5m', 5, '5分'],
-  ['10m', 10, '10分'],
-  ['15m', 15, '15分'],
-  ['30m', 30, '30分'],
-  ['1H', 60, '1小时'],
-  ['2H', 120, '2小时'],
-  ['4H', 240, '4小时'],
+export const chartPeriods = [
+  { id: '5m', label: '5分钟' },
+  { id: '30m', label: '30分钟' },
+  { id: '2H', label: '120分钟' },
+  { id: '1D', label: '日线' },
 ];
-const durations = new Map(intervals.map(([id, minutes]) => [id, minutes]));
-const calendar = [
-  ['1D', '日线'],
-  ['1W', '周线'],
-  ['1M', '月线'],
-  ['1Q', '季线'],
-  ['1Y', '年线'],
-];
-const calendars = new Map(calendar);
+
+// Source resolution can be finer than the four selectable chart periods.
+const durations = new Map([
+  ['1m', 1], ['3m', 3], ['5m', 5], ['10m', 10], ['15m', 15],
+  ['30m', 30], ['1H', 60], ['2H', 120], ['4H', 240],
+]);
 const datePeriods = new Set(['1D', '1W', '1M']);
 const DAY = 86400;
 
@@ -148,27 +140,17 @@ export function sourceInterval(base, bars) {
   return typeof bars[0]?.time === 'string' ? '1D' : null;
 }
 
-export function timeframeOptions(base, bars = [], region) {
+export function timeframeOptions(base, bars = []) {
   const source = sourceInterval(base, bars);
-  if (!source) return [{ id: 'BASE', label: '原周期' }];
-  if (calendars.has(source)) {
-    const start = calendar.findIndex(([id]) => id === source);
-    return calendar.slice(start).map(([id, label], i) => ({ id: i ? id : 'BASE', label }));
-  }
-  const standard = intervals.find(([, minutes]) => minutes === source);
-  const label = standard
-    ? standard[2]
-    : source < 1
-      ? String(Math.round(source * 60)) + '秒'
-      : String(source) + '分';
-  const higher = intervals.filter(
-    ([, minutes]) => minutes > source && Math.abs(minutes / source - Math.round(minutes / source)) < 1e-8,
-  );
-  return [
-    { id: 'BASE', label },
-    ...higher.map(([id, , label]) => ({ id, label })),
-    ...calendar.map(([id, label]) => ({ id, label })),
-  ];
+  return chartPeriods.filter(({ id }) => {
+    if (id === '1D') return source === '1D' || typeof source === 'number';
+    const multiple = durations.get(id) / source;
+    return multiple >= 1 && Math.abs(multiple - Math.round(multiple)) < 1e-8;
+  }).map(({ id, label }) => ({
+    id: source === (durations.get(id) ?? id) ? 'BASE' : id,
+    display: id,
+    label,
+  }));
 }
 
 /** Aggregate only the revealed portion of the underlying series. */

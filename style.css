@@ -1536,11 +1536,6 @@ dialog::backdrop {
 .period-buttons {
   flex-wrap: wrap;
 }
-.period-buttons select {
-  font-size: 12px;
-  padding: 3px 19px 3px 6px;
-  background-position: right 3px center;
-}
 .feed-meta {
   text-align: right;
   min-width: 0;
