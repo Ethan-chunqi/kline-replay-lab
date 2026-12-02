@@ -1,5 +1,7 @@
 // Eastmoney's unadjusted quote and K-line feeds. Network errors deliberately
 // propagate so the caller can identify any cached/offline observation by date.
+import { normalizeFuturesBars } from './futures-prices.js';
+
 const QUOTE_API = 'https://push2.eastmoney.com/api/qt/';
 const HISTORY_API = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
 const MARGIN_URL = 'https://qhweb.eastmoney.com/bzj/cffex';
@@ -519,8 +521,11 @@ export async function fetchEastmoneyBars(marketId, base = '1D', options = {}) {
     historyOf(instrument, klt, marketId, limit, options.signal),
     currentQuote(instrument, options.signal),
   ]);
+  const bars = normalizeFuturesBars(history.bars, quote);
+  if (bars.length !== history.bars.length) throw new Error('该合约的历史价格无法核实，正在尝试备用行情。');
   return {
     ...history,
+    bars,
     name: history.name || quote.name,
     quote,
     symbol: instrument.symbol,

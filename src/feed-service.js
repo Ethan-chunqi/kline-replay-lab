@@ -1,5 +1,5 @@
 // Use individually identified quotes and genuine candles for the selected instrument.
-import { fetchEastmoneyBars, fetchEastmoneyQuote } from './eastmoney.js';
+import { fetchEastmoneyBars, fetchEastmoneyQuote } from './eastmoney.js?v=20261202prices';
 import { getBinanceQuote, loadBitcoinFeed } from './binance-history.js?v=20261124range2';
 import { fetchSecondaryHistory } from './secondary-history.js';
 import { fetchIndexHistory } from './index-history.js?v=20261124range2';

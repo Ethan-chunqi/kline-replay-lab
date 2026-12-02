@@ -3,10 +3,11 @@ import { chartPeriods, timeframeOptions, periodBars, executionTime, nextDisplayC
 import { anchoredScenario, SNAPSHOT_QUOTES } from './anchor.js';
 import { pickRandomStart, visitedBarRanges } from './random-period.js?v=20261120b';
 import { replayCatalog, readHistoricalPeriod } from './replay-library.js?v=20261124';
-import { fetchMarketQuote, loadChartFeed } from './feed-service.js?v=20261124range2';
+import { fetchMarketQuote, loadChartFeed } from './feed-service.js?v=20261202prices';
 import { assessLiveDepth } from './live-depth.js';
 import { subscribeBitcoinLive, applyBitcoinCandle, isFreshBitcoinQuote } from './bitcoin-stream.js?v=20261124live2';
-import { futuresTerms } from './eastmoney.js';
+import { futuresTerms } from './eastmoney.js?v=20261202prices';
+import { normalizeFuturesBars } from './futures-prices.js';
 import { tradingBar, applyLiveQuote, updateQuoteCandle } from './live.js?v=20261124range2';
 import {
   bitcoinPerpTerms,
@@ -314,6 +315,10 @@ function activate(next) {
   s.type = 'candles';
   delete s.indicators;
   market = displayMarket();
+  if (s.live && s.liveQuote && s.liveQuote.symbol === s.feed?.symbol && domestic(s.marketId) && s.account.contract) {
+    repairCachedFuturesBars(s.marketId, s.liveQuote);
+    repairStoredFuturesBars(s);
+  }
   bars = getBars(s);
   updateFrameChoices(s.period);
   if (s.feed?.preferredDisplay && !periodLabels.has(s.feed.preferredDisplay)) delete s.feed.preferredDisplay;
@@ -1471,6 +1476,51 @@ try {
   candleCache = JSON.parse(localStorage.getItem(historyStore) || '[]');
   if (!Array.isArray(candleCache)) candleCache = [];
 } catch {}
+function persistCandleCache() {
+  try {
+    localStorage.setItem(historyStore, JSON.stringify(candleCache));
+  } catch {}
+}
+function repairCachedFuturesBars(marketId, quote) {
+  const prefix = [marketId, quote.symbol, ''].join('/');
+  let changed = false;
+  candleCache = candleCache.filter(entry => {
+    if (typeof entry?.key !== 'string' || !entry.key.startsWith(prefix)) return true;
+    const rows = normalizeFuturesBars(entry.bars, quote);
+    if (rows === entry.bars) return true;
+    changed = true;
+    if (!rows.length) return false;
+    entry.bars = rows;
+    entry.last = rows.at(-1).time;
+    entry.close = rows.at(-1).close;
+    return true;
+  });
+  if (changed) persistCandleCache();
+}
+function repairStoredFuturesBars(session) {
+  const rows = normalizeFuturesBars(session.customBars, session.liveQuote);
+  if (rows === session.customBars) return;
+  const old = session.customBars;
+  session.customBars = rows;
+  if (rows.length === old.length) return;
+
+  // Refill unrecognised rows by exchange time from the normal history
+  // request. In a fully unusable window the verified daily quote can still
+  // be shown while the requested interval reloads.
+  delete session.feed.depth;
+  delete session.lastHistoryFetch;
+  if (!rows.length) {
+    session.feed.desiredDisplay = session.feed.desiredDisplay || (session.period === 'BASE' ? session.base : session.period);
+    session.feed.desiredBase = session.feed.quoteOnly ? session.feed.desiredBase || session.base : session.base;
+    session.feed.quoteOnly = true;
+    session.base = '1D';
+    updateQuoteCandle(session, session.liveQuote);
+  }
+  const startTime = old[session.start]?.time;
+  const start = rows.findIndex(bar => bar.time >= startTime);
+  session.cursor = rows.length - 1;
+  session.start = start < 0 ? session.cursor : start;
+}
 function rememberHistory(marketId, base, d) {
   if (!d?.bars?.length || d.bars.length < 4) return;
   const key = [marketId, d.symbol, base].join('/');
@@ -1492,11 +1542,11 @@ function rememberHistory(marketId, base, d) {
     },
     ...candleCache.filter((x) => x.key !== key),
   ].slice(0, 14);
-  try {
-    localStorage.setItem(historyStore, JSON.stringify(candleCache));
-  } catch {}
+  persistCandleCache();
 }
-function cachedBars(marketId, base, symbol) {
+function cachedBars(marketId, base, quote) {
+  const symbol = quote.symbol;
+  if (quote.contract && domestic(marketId)) repairCachedFuturesBars(marketId, quote);
   const key = [marketId, symbol, base].join('/');
   const cached = candleCache.find((x) => x.key === key);
   if (cached) return cached;
@@ -1509,7 +1559,9 @@ function cachedBars(marketId, base, symbol) {
       x.base === base &&
       x.customBars?.length > 3,
   );
-  return old ? { bars: old.customBars, historySource: old.feed.historySource || '东方财富' } : null;
+  if (!old) return null;
+  const rows = normalizeFuturesBars(old.customBars, quote);
+  return rows.length ? { bars: rows, historySource: old.feed.historySource || '东方财富' } : null;
 }
 async function startFeed({
   marketId,
@@ -1566,7 +1618,7 @@ async function startFeed({
       signal?.throwIfAborted();
       const q = await fetchMarketQuote(marketId, request);
       signal?.throwIfAborted();
-      const cached = cachedBars(marketId, base, q.symbol);
+      const cached = cachedBars(marketId, base, q);
       if (byId(marketId).continuous) {
         // A confirmed trade can start a partial candle while historical depth is unavailable.
         const minutes = base === '1D' ? 1440 : parseInt(base) * (base.endsWith('H') ? 60 : 1);
