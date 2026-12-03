@@ -1,5 +1,5 @@
-import { attachDrawings } from './drawing-layer.js?v=20261203amplitude';
-import { updateCandleAmplitudes } from './candle-amplitude.js';
+import { attachDrawings } from './drawing-layer.js?v=20261203fitlimits';
+import { DEFAULT_AMPLITUDE_THRESHOLDS, updateCandleAmplitudes } from './candle-amplitude.js?v=20261203fitlimits';
 import {
   CandlestickSeries,
   ColorType,
@@ -149,10 +149,12 @@ export function createTradingChart(container, callbacks = {}) {
       borderVisible: true,
       ...initial.timeScale,
       secondsVisible: false,
-      rightOffset: 3,
+      rightOffset: 0,
       barSpacing: 5.5,
       minBarSpacing: 1.5,
       fixLeftEdge: true,
+      fixRightEdge: true,
+      lockVisibleTimeRangeOnResize: true,
       rightBarStaysOnScroll: false,
       tickMarkMaxCharacterLength: 7,
     },
@@ -188,17 +190,23 @@ export function createTradingChart(container, callbacks = {}) {
   }
   function updateDescription() {
     root.setAttribute('aria-label', colors.description +
-      (options.liveSeries ? '。振幅超出前100根均值至少30%、50%、100%时分别标蓝、橙、紫。' : ''));
+      (options.liveSeries ? '。振幅超出前100根均值至少' +
+        options.amplitudeThresholds.join('%、') + '%时分别标蓝、橙、紫。' : ''));
   }
   let activeMarket, displayKey, levelsKey, lastPriceColor, lastSource, lastTime;
   let lastCount = 0;
-  let ready = false,
-    destroyed = false,
-    lastWidth = root.clientWidth;
+  let ready = false, destroyed = false;
   let priceLevels = [];
   const timeAxis = chart.timeScale();
   const priceAxis = priceSeries.priceScale();
 
+  function fitVisiblePrices() {
+    if (!priceAxis.options().autoScale) priceAxis.setAutoScale(true);
+  }
+  function navigateTime(range) {
+    fitVisiblePrices();
+    timeAxis.setVisibleLogicalRange(range);
+  }
   function inPane(event) {
     const bounds = root.getBoundingClientRect();
     const { width, height } = chart.paneSize(0);
@@ -211,25 +219,31 @@ export function createTradingChart(container, callbacks = {}) {
     const top = priceSeries.coordinateToPrice(0), next = priceSeries.coordinateToPrice(1);
     if (!range || !prices || top == null || next == null) return null;
     const spacing = timeAxis.options().barSpacing, firstTime = bars[0].time;
-    let movingPrice = false;
     return (dx, dy) => {
       const firstIndex = rowIndex.get(isoKey(firstTime)) ?? 0;
       const shift = firstIndex - dx / spacing;
-      timeAxis.setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
-      // Keep automatic price scaling on an ordinary horizontal drag.
-      movingPrice ||= Math.abs(dy) >= 8 && Math.abs(dy) > Math.abs(dx) * 0.35;
-      if (movingPrice) {
+      const movedRange = { from: range.from + shift, to: range.to + shift };
+      // A predominantly vertical drag moves the price axis. Browsing along
+      // the time axis fits the highs and lows of the newly visible candles.
+      if (Math.abs(dy) >= 8 && Math.abs(dy) > Math.abs(dx)) {
+        if (dx) timeAxis.setVisibleLogicalRange(movedRange);
         const priceShift = dy * (top - next);
         priceAxis.setVisibleRange({ from: prices.from + priceShift, to: prices.to + priceShift });
-      }
+      } else if (dx) navigateTime(movedRange);
     };
   }
   const drawing = attachDrawings({
-    root, chart, priceSeries, callbacks, inPane, startPan,
+    root, chart, priceSeries, callbacks, inPane, startPan, navigateTime,
     useDrawingMean: () => !options.liveSeries,
     data: () => bars, row: (time) => rowIndex.get(isoKey(time)),
     precision: () => options.precision ?? 2, palette: () => colors, ready: () => ready,
   });
+  root.addEventListener('wheel', fitVisiblePrices, { capture: true, passive: true });
+  root.addEventListener('pointerdown', (event) => {
+    const bounds = root.getBoundingClientRect();
+    const pane = chart.paneSize(0);
+    if (event.clientY - bounds.top >= pane.height && event.clientX - bounds.left < pane.width) fitVisiblePrices();
+  }, true);
   root.addEventListener('keydown', (event) => {
     if (event.target !== root || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -294,38 +308,40 @@ export function createTradingChart(container, callbacks = {}) {
   }
   document.addEventListener('wavelab-theme', applyTheme);
 
-  function resetView() {
-    drawing.cancelGesture();
-    if (!bars.length) return;
+  function defaultBarCount() {
     const mobile = root.clientWidth < 550;
-    const count = Math.max(
+    return Math.max(
       25,
       Math.min(230, Math.floor((root.clientWidth - (mobile ? 55 : 74)) / (mobile ? 4.4 : 5.5))),
     );
-    const offset = mobile ? 2 : 3;
-    chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(-0.7, bars.length - count),
-      to: bars.length - 1 + offset,
-    });
-    chart.priceScale('right', 0).setAutoScale(true);
+  }
+  function fitLatest() {
+    if (bars.length) navigateTime({from: Math.max(0, bars.length - defaultBarCount()), to: bars.length - 1});
+  }
+  function resetView() {
+    drawing.cancelGesture();
+    fitLatest();
   }
   function showRange(firstIndex) {
     if (!bars.length) return;
-    const count = bars.length - firstIndex;
-    const scale = chart.timeScale();
-    scale.applyOptions({minBarSpacing: Math.max(0.001, Math.min(1.5, scale.width() / (count + 5)))});
-    scale.setVisibleLogicalRange({from: Math.max(-0.5, firstIndex - 0.5), to: bars.length + 1});
-    chart.priceScale('right', 0).setAutoScale(true);
+    navigateTime({from: Math.max(0, Math.min(bars.length - 1, firstIndex)), to: bars.length - 1});
+  }
+  function updateSingleBarSpacing() {
+    // The library normally caps a slot at half the pane. A single candle
+    // needs one full slot to be centred between the two fixed time edges.
+    const maxBarSpacing = bars.length === 1 ? Math.max(1, root.clientWidth) : 0;
+    if (timeAxis.options().maxBarSpacing !== maxBarSpacing) timeAxis.applyOptions({maxBarSpacing});
   }
   function update(visibleBars, next = {}) {
     if (destroyed) return;
-    options = { precision: 2, ...options, ...next };
+    const thresholdsChanged = next.amplitudeThresholds && next.amplitudeThresholds !== options.amplitudeThresholds;
+    options = { precision: 2, amplitudeThresholds: DEFAULT_AMPLITUDE_THRESHOLDS, ...options, ...next };
     options.precision = Math.max(0, Math.min(8, Math.trunc(options.precision) || 0));
     const marketKey = [options.marketId, options.timeframe].join('|');
     const oldTime = lastTime, oldCount = lastCount;
     // Live price events only change the last candle or append to the same backing series.
     // A historical refresh replaces the backing array and must update the entire chart.
-    const incremental = next.liveSeries && next.liveSeries === lastSource && oldCount > 0 && marketKey === activeMarket
+    const incremental = !thresholdsChanged && next.liveSeries && next.liveSeries === lastSource && oldCount > 0 && marketKey === activeMarket
       && (visibleBars.length === oldCount || visibleBars.length === oldCount + 1)
       && visibleBars[oldCount - 1]?.time === oldTime;
     lastSource = next.liveSeries;
@@ -335,10 +351,11 @@ export function createTradingChart(container, callbacks = {}) {
     if (changedMarket) {
       levelsKey = undefined;
       activeMarket = marketKey;
-      updateDescription();
     }
+    if (changedMarket || thresholdsChanged) updateDescription();
     ready = false;
     bars = visibleBars;
+    if (bars.length === 1 || oldCount === 1) updateSingleBarSpacing();
     if (incremental) {
       if (bars.length > oldCount) rowIndex.set(isoKey(bars.at(-1).time), bars.length - 1);
     } else rowIndex = new Map(bars.map((bar, i) => [isoKey(bar.time), i]));
@@ -363,7 +380,7 @@ export function createTradingChart(container, callbacks = {}) {
       priceSeries.applyOptions({ priceLineColor: priceColor });
       lastPriceColor = priceColor;
     }
-    amplitudes = next.liveSeries ? updateCandleAmplitudes(bars, amplitudes, incremental ? oldCount - 1 : 0) : [];
+    amplitudes = next.liveSeries ? updateCandleAmplitudes(bars, amplitudes, incremental ? oldCount - 1 : 0, options.amplitudeThresholds) : [];
     if (incremental) {
       priceSeries.update(priceBar(bars[oldCount - 1], oldCount - 1));
       if (bars.length > oldCount) priceSeries.update(priceBar(latest, bars.length - 1));
@@ -374,10 +391,15 @@ export function createTradingChart(container, callbacks = {}) {
     if (changedMarket || !prevRange || !oldCount) resetView();
     else if (bars.length && (!incremental || oldCount !== bars.length)) {
       const lastIndex = rowIndex.get(isoKey(oldTime));
-      const advanced = lastIndex === undefined ? 0 : bars.length - 1 - lastIndex;
-      const prepended = lastIndex === undefined ? 0 : lastIndex - (oldCount - 1);
-      const shift = prepended + (advanced > 0 && distanceFromEdge < 2 && !drawing.interacting() ? advanced : 0);
-      chart.timeScale().setVisibleLogicalRange({ from: prevRange.from + shift, to: prevRange.to + shift });
+      const fullShortView = oldCount < defaultBarCount() && prevRange.from <= 0.01 && Math.abs(distanceFromEdge) < 0.01;
+      if (lastIndex === undefined || (fullShortView && oldCount !== bars.length && !drawing.interacting())) {
+        fitLatest();
+      } else {
+        const advanced = bars.length - 1 - lastIndex;
+        const prepended = lastIndex - (oldCount - 1);
+        const shift = prepended + (advanced > 0 && distanceFromEdge < 2 && !drawing.interacting() ? advanced : 0);
+        timeAxis.setVisibleLogicalRange({ from: prevRange.from + shift, to: prevRange.to + shift });
+      }
     }
     ready = true;
     showLiveMean();
@@ -394,19 +416,20 @@ export function createTradingChart(container, callbacks = {}) {
       idx === undefined ? amplitudes.at(-1) : amplitudes[idx]);
   });
   const observer = new ResizeObserver(() => {
-    const width = root.clientWidth;
-    if (width && Math.abs(width - lastWidth) > 120) resetView();
-    lastWidth = width;
+    if (bars.length === 1 && root.clientWidth) {
+      updateSingleBarSpacing();
+      timeAxis.setVisibleLogicalRange({from: 0, to: 0});
+    }
     showLiveMean();
   });
   observer.observe(root);
 
   function zoom(factor) {
     const current = chart.timeScale().getVisibleLogicalRange();
-    if (!current || !Number.isFinite(factor) || factor <= 0) return;
-    const width = Math.max(9, Math.min(bars.length + 10, (current.to - current.from) / factor));
+    if (!bars.length || !current || !Number.isFinite(factor) || factor <= 0) return;
+    const count = Math.min(bars.length, Math.max(2, (current.to - current.from + 1) / factor));
     const center = (current.from + current.to) / 2;
-    chart.timeScale().setVisibleLogicalRange({ from: center - width / 2, to: center + width / 2 });
+    navigateTime({ from: center - (count - 1) / 2, to: center + (count - 1) / 2 });
   }
   function destroy() {
     if (destroyed) return;

@@ -22,10 +22,10 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261203amplitude';
-import { AMPLITUDE_WINDOW } from './candle-amplitude.js';
+import { createTradingChart } from './chart.js?v=20261203fitlimits';
+import { AMPLITUDE_WINDOW, DEFAULT_AMPLITUDE_THRESHOLDS, validAmplitudeThresholds } from './candle-amplitude.js?v=20261203fitlimits';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261203amplitude';
+import { openNew, openHelp, openMarkets, openAmplitudeSettings } from './dialogs.js?v=20261203fitlimits';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261202hand';
 import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202hand';
@@ -35,6 +35,17 @@ import { renderTradeHistory } from './trade-history-view.js?v=20261124live2';
 const $ = (selector) => document.querySelector(selector);
 const elements = (id) => document.getElementById(id);
 const all = (selector) => [...document.querySelectorAll(selector)];
+const amplitudePreference = 'wavelab-amplitude-thresholds';
+let amplitudeThresholds = DEFAULT_AMPLITUDE_THRESHOLDS;
+try {
+  const saved = JSON.parse(localStorage.getItem(amplitudePreference));
+  if (validAmplitudeThresholds(saved)) amplitudeThresholds = saved;
+} catch {}
+function updateAmplitudeLegend() {
+  all('.amplitude-key span').forEach((label, i) => {
+    label.textContent = ['蓝', '橙', '紫'][i] + ' ≥' + amplitudeThresholds[i] + '%';
+  });
+}
 const esc = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
@@ -670,6 +681,7 @@ function renderChart() {
   const latestStats = chart.update(aggregated, {
     marketId: s.id,
     liveSeries: s.live ? bars : null,
+    amplitudeThresholds,
     timeframe: s.period === 'BASE' ? s.base : s.period,
     timeZone: market.timeZone,
     type: 'candles',
@@ -2177,6 +2189,15 @@ function action(key) {
     case 'help':
       openHelp(dial, context());
       break;
+    case 'amplitudeSettings':
+      openAmplitudeSettings(dial, amplitudeThresholds, values => {
+        amplitudeThresholds = values;
+        updateAmplitudeLegend();
+        if (s?.live) renderChart();
+        try { localStorage.setItem(amplitudePreference, JSON.stringify(values)); }
+        catch { notify('门槛已应用，浏览器无法保存设置'); }
+      });
+      break;
     case 'markets':
       openMarkets(dial, context());
       break;
@@ -2389,6 +2410,7 @@ function applyDrawHistory(redo) {
   save();
 }
 function initChart() {
+  updateAmplitudeLegend();
   const quickDelete = elements('trendQuickDelete');
   const average = elements('drawingAverage');
   const drawingToolbar = createDrawingToolbar(elements('drawingTools'), (tool) => chart.setTool(tool));

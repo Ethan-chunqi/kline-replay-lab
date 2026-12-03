@@ -4,7 +4,7 @@ const patterns = { solid: [], dashed: [7, 5], dotted: [1, 4] };
 const textFont = '12px system-ui, sans-serif';
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
-export function attachDrawings({ root, chart, priceSeries, callbacks, data, row, precision, palette, ready, inPane, startPan, useDrawingMean }) {
+export function attachDrawings({ root, chart, priceSeries, callbacks, data, row, precision, palette, ready, inPane, startPan, navigateTime, useDrawingMean }) {
   const timeAxis = chart.timeScale();
   const metrics = document.createElement('canvas').getContext('2d');
   metrics.font = textFont;
@@ -395,7 +395,7 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     const now = twoFingers();
     const ratio = pinch.distance / now.distance;
     const from = pinch.range.from + (pinch.x - now.x * ratio) / pinch.spacing;
-    timeAxis.setVisibleLogicalRange({ from, to: from + (pinch.range.to - pinch.range.from) * ratio });
+    navigateTime({ from, to: from + (pinch.range.to - pinch.range.from) * ratio });
   }
   function eraseEnclosed(left, top, right, bottom) {
     const pane = chart.paneSize(0);
