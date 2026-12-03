@@ -8,6 +8,9 @@
   --muted: #566b78;
   --ink: #182a36;
   --mint: #007e69;
+  --amplitude-blue: #2168b3;
+  --amplitude-orange: #ac580b;
+  --amplitude-purple: #7b3eb0;
   --red: #bd405c;
   --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -1476,6 +1479,24 @@ dialog::backdrop {
   color: var(--muted);
   padding-right: 12px;
 }
+.amplitude-key,
+body[data-workspace='live'] .chart-convention {
+  display: none;
+}
+body[data-workspace='live'] .chart-readings {
+  flex-wrap: wrap;
+}
+body[data-workspace='live'] .amplitude-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.amplitude-key span:nth-child(1) { color: var(--amplitude-blue); }
+.amplitude-key span:nth-child(2) { color: var(--amplitude-orange); }
+.amplitude-key span:nth-child(3) { color: var(--amplitude-purple); }
 .period-buttons {
   flex-wrap: wrap;
 }
@@ -1608,6 +1629,9 @@ dialog::backdrop {
 }
 
 html[data-theme='dark'] {
+  --amplitude-blue: #69b4ff;
+  --amplitude-orange: #ffad55;
+  --amplitude-purple: #c69cff;
   color-scheme: dark;
   --bg: #1c1c1c;
   --surface: #222222;

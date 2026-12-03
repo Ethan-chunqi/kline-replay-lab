@@ -15,7 +15,7 @@
     <title>训练的大鲨鱼 · 实时交易与历史训练</title>
     <meta name="description" content="查看比特币、股指期货与全球指数行情，使用模拟账户进行实时交易或历史 K 线回放训练。" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css?v=20261202hand" />
+    <link rel="stylesheet" href="./style.css?v=20261203amplitude" />
     <link rel="stylesheet" href="./journal.css?v=20261124" />
     <link rel="stylesheet" href="./trade-history.css?v=20261124trend3" />
   </head>
@@ -107,6 +107,9 @@
           <div class="chart-readings">
             <div class="ohlc" id="ohlc"></div>
             <span class="chart-convention"><span class="mouse-guide">滚轮缩放　</span>红涨 · 绿跌 · 紫线 ≥ 2 倍均值</span>
+            <span class="amplitude-key" title="与每根 K 线之前 100 根同周期 K 线的平均振幅比较，达到多档时取最高档">
+              振幅超出均值 <span>蓝 ≥30%</span><span>橙 ≥50%</span><span>紫 ≥100%</span>
+            </span>
           </div>
           <div class="plot-body">
             <div id="plot">
@@ -269,6 +272,6 @@
       <div id="dialogBody"></div>
     </dialog>
     <div id="toast" aria-live="polite" role="status"></div>
-    <script type="module" src="./src/app.js?v=20261202minute"></script>
+    <script type="module" src="./src/app.js?v=20261203amplitude"></script>
   </body>
 </html>

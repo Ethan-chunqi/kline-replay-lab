@@ -3,7 +3,7 @@ import { chartPeriods, timeframeOptions, periodBars, executionTime, nextDisplayC
 import { anchoredScenario, SNAPSHOT_QUOTES } from './anchor.js';
 import { pickRandomStart, visitedBarRanges } from './random-period.js?v=20261120b';
 import { replayCatalog, readHistoricalPeriod } from './replay-library.js?v=20261124';
-import { fetchMarketQuote, loadChartFeed } from './feed-service.js?v=20261202prices';
+import { fetchMarketQuote, loadChartFeed } from './feed-service.js?v=20261203amplitude';
 import { assessLiveDepth } from './live-depth.js';
 import { subscribeBitcoinLive, applyBitcoinCandle, isFreshBitcoinQuote } from './bitcoin-stream.js?v=20261124live2';
 import { futuresTerms } from './eastmoney.js?v=20261202prices';
@@ -22,9 +22,10 @@ import {
   closePosition,
   updateProtection,
 } from './engine.js?v=20261124';
-import { createTradingChart } from './chart.js?v=20261202purple';
+import { createTradingChart } from './chart.js?v=20261203amplitude';
+import { AMPLITUDE_WINDOW } from './candle-amplitude.js';
 import { renderJournal } from './journal.js?v=20261124range2';
-import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261202minute';
+import { openNew, openHelp, openMarkets } from './dialogs.js?v=20261203amplitude';
 import { openStorage } from './storage.js?v=20261124range2';
 import { icon } from './icons.js?v=20261202hand';
 import { createDrawingToolbar } from './drawing-toolbar.js?v=20261202hand';
@@ -595,7 +596,7 @@ function renderMarkets() {
   });
   for (const [id, button] of current) if (!ids.includes(id)) button.remove();
 }
-function writeOhlc(bar) {
+function writeOhlc(bar, stats) {
   if (!bar) return;
   elements('ohlc').innerHTML =
     '<span class="ohlc-time">' +
@@ -611,7 +612,9 @@ function writeOhlc(bar) {
         ([k, v]) =>
           '<span>' + k + ' <b class="' + tone(bar.close - bar.open) + '">' + number(v) + '</b></span>',
       )
-      .join('');
+      .join('') + (stats?.amplitude != null
+        ? '<span title="' + (stats.mean == null ? '此前不足100根有效K线' : '该根之前100根平均振幅 ' + stats.mean.toFixed(2) + '%') +
+          '">振幅 <b>' + stats.amplitude.toFixed(2) + '%</b></span>' : '');
 }
 function sourceTimeForFill(time) {
   const stamp = (x) => (typeof x === 'number' ? x : Date.parse(x) / 1000);
@@ -664,7 +667,7 @@ function renderChart() {
     side: f.side,
     price: f.price,
   }));
-  chart.update(aggregated, {
+  const latestStats = chart.update(aggregated, {
     marketId: s.id,
     liveSeries: s.live ? bars : null,
     timeframe: s.period === 'BASE' ? s.base : s.period,
@@ -677,7 +680,7 @@ function renderChart() {
     precision: market.precision,
   });
   updateDrawHistoryButtons();
-  if (aggregated.length) writeOhlc(aggregated.at(-1));
+  if (aggregated.length) writeOhlc(aggregated.at(-1), latestStats);
   else elements('ohlc').textContent = '此存档的行情比日线更粗，无法绘制当前周期。';
 }
 function table(head, rows) {
@@ -1311,6 +1314,14 @@ function liveSource(marketId, display) {
   // Stock feeds have no native two-hour candles. Half-hour bars also align across lunch breaks.
   return display === '2H' && !byId(marketId).continuous ? '30m' : display;
 }
+// A current candle needs 100 preceding candles of the same display period.
+// Four native 30-minute bars make a two-hour bar. Allow one extra group
+// in case the first day starts in the middle of an exchange session.
+function minimumHistoryBars(source, display) {
+  if (source === '30m' && display === '2H') return 4 * (AMPLITUDE_WINDOW + 2);
+  return source === display && ['2H', '1D'].includes(display) ? AMPLITUDE_WINDOW + 1 : 0;
+}
+const longHistoryAttempts = new WeakMap();
 function renderPeriods() {
   renderYearPicker();
   const markup = chartPeriods.map(({ id, label }) => {
@@ -1349,13 +1360,18 @@ async function choosePeriod(desired) {
     // For the live board ask for native historical depth at the requested resolution.
     // A replay always stays on the same instrument, dataset, and cursor.
     if (s.live) {
+      const available = frameChoices.find(option => option.display === desired);
+      const needsOlder = available && ['2H', '1D'].includes(desired) &&
+        periodBars(bars, available.id, market).length <= AMPLITUDE_WINDOW;
       const canReuseMinutes = ['1m', '5m'].includes(s.base) && s.feed.depth?.complete &&
-        desired !== '1D' && frameChoices.some(option => option.display === desired);
+        desired !== '1D' && available && !needsOlder;
       const source = canReuseMinutes ? s.base : liveSource(s.marketId, desired);
-      if (source !== s.base) {
+      if (source !== s.base || needsOlder) {
         const controller = new AbortController();
         periodLoad = { session: s, display: desired, version, controller };
-        const available = frameChoices.find((o) => o.display === desired);
+        if (['2H', '1D'].includes(desired)) {
+          longHistoryAttempts.set(s, {display: desired, date: s.liveQuote.tradeDate, time: Date.now()});
+        }
         if (available) {
           s.period = available.id;
           chart.cancelDrawing();
@@ -1368,10 +1384,30 @@ async function choosePeriod(desired) {
         const feed = await loadChartFeed(s.marketId, source, {
           contract: s.feed.kind === 'future' ? s.feed.symbol : 'index',
           limit: source === '1D' ? 5000 : 720, tradeDays: requestedTradeDays,
+          minimumBars: minimumHistoryBars(source, desired),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(28000)]),
         });
         if (version !== loadVersion || s !== instance || !s.live) return;
-        if (feed.bars.length < 2) throw Error('此周期可用的历史行情不足。');
+        if (feed.symbol !== s.feed.symbol || feed.bars.length < 2) throw Error('此周期可用的历史行情不足。');
+        if (needsOlder) {
+          // A short response cannot displace the candles already visible.
+          const existing = periodBars(bars, source === s.base ? 'BASE' : source, market);
+          const toTime = bar => source === '1D' ? exchangeClock(bar.time, market).date : bar.time;
+          if (feed.bars[0].time >= toTime(existing[0])) throw Error('行情源没有更早的同标的 K 线。');
+          if (source === '1D' && s.base !== source) {
+            // Intraday aggregates use numeric starts and may cover partial days.
+            // Switch to the provider's dated daily series only when it covers
+            // the already visible prior dates. Today's quote supplies today's bar.
+            const dates = new Set(feed.bars.map(bar => bar.time));
+            if (existing.some(bar => toTime(bar) !== feed.tradeDate && !dates.has(toTime(bar)))) {
+              throw Error('日线行情未覆盖当前交易日范围。');
+            }
+          } else {
+            const merged = new Map(existing.map(bar => [bar.time, bar]));
+            for (const bar of feed.bars) merged.set(bar.time, bar);
+            feed.bars = [...merged.values()].sort((a, b) => a.time < b.time ? -1 : 1);
+          }
+        }
         rememberHistory(s.marketId, source, feed);
         const oldStartTime = bars[s.start]?.time;
         s.base = source;
@@ -1598,10 +1634,11 @@ async function startFeed({
       return;
     }
     const desiredDisplay = period === 'BASE' ? base : period;
-    base = liveSource(marketId, base);
+    base = liveSource(marketId, desiredDisplay === '2H' ? desiredDisplay : base);
     period = desiredDisplay === base ? 'BASE' : desiredDisplay;
     const request = {
       tradeDays: requestedTradeDays,
+      minimumBars: minimumHistoryBars(base, desiredDisplay),
       contract: kind === 'future' ? 'active' : 'index',
       limit: base === '1D' ? 5000 : 720,
       signal,
@@ -1734,7 +1771,10 @@ async function startFeed({
       slippageBps,
       allowShort,
     });
-    if (!quoteOnly && !dataset.historyCached) next.lastHistoryFetch = Date.now();
+    if (!quoteOnly && !dataset.historyCached) {
+      next.lastHistoryFetch = Date.now();
+      if (request.minimumBars) longHistoryAttempts.set(next, {display:desiredDisplay, date:dataset.tradeDate, time:Date.now()});
+    }
     await activate(next);
   } finally {
     if (version === loadVersion || !loadBusy) {
@@ -1856,7 +1896,9 @@ const restoringDepth = new WeakMap();
 const lastDepthAttempt = new WeakMap();
 async function refreshChartHistory(session, force) {
   const base = session.feed.quoteOnly ? session.feed.desiredBase : session.base;
-  const initialBase = session.base;
+  const initialBase = session.base, initialPeriod = session.period;
+  const display = session.feed.quoteOnly ? session.feed.desiredDisplay : effectivePeriod(session.period);
+  const minimumBars = minimumHistoryBars(base, display);
   const depth = session.feed.depth;
   const needsWindow = !depth?.complete || depth.quoteDate !== session.liveQuote.tradeDate;
   const recentAttempt = lastDepthAttempt.get(session);
@@ -1870,10 +1912,11 @@ async function refreshChartHistory(session, force) {
     const data = await loadChartFeed(session.marketId, base, {
       contract: session.feed.kind === 'future' ? session.feed.symbol : 'index',
       limit: base === '1D' ? 5000 : 720,
-      tradeDays: needsWindow ? requestedTradeDays : undefined,
+      tradeDays: needsWindow ? requestedTradeDays : undefined, minimumBars,
       signal: AbortSignal.timeout(28000),
     });
-    if (s !== session || session.base !== initialBase || !data.bars.length || data.symbol !== session.feed.symbol) return;
+    if (s !== session || session.base !== initialBase || session.period !== initialPeriod || periodLoad?.session === session ||
+        !data.bars.length || data.symbol !== session.feed.symbol) return;
     const changingBase = base !== initialBase;
     // Preserve older candles when a regular tail refresh contains fewer points. Union by
     // exchange opening time also retains the live interval if the provider only returns closed bars.
@@ -1881,9 +1924,10 @@ async function refreshChartHistory(session, force) {
     const verified = data.depth;
     const cutoff = base !== '1D' && verified?.complete ? verified.firstDate : null;
     const earliest = cutoff ? Date.parse(cutoff + 'T00:00:00Z') / 1000 - 86400 : 0;
+    const keepFrom = minimumBars && existing.length ? existing[Math.max(0, existing.length - minimumBars)].time : Infinity;
     const rows = new Map();
     for (const candle of existing) {
-      if (cutoff && (candle.time < earliest || (candle.time < earliest + 172800 && marketDay(candle.time, s.marketId) < cutoff))) continue;
+      if (cutoff && candle.time < keepFrom && (candle.time < earliest || (candle.time < earliest + 172800 && marketDay(candle.time, s.marketId) < cutoff))) continue;
       rows.set(candle.time, candle);
     }
     for (const candle of data.bars) rows.set(candle.time, candle);
@@ -1925,7 +1969,14 @@ async function refreshChartHistory(session, force) {
 async function refreshLive(manual = false) {
   if (!s?.live) return;
   const instance = s;
-  void refreshChartHistory(instance, manual);
+  const display = effectivePeriod(s.period);
+  const attempt = longHistoryAttempts.get(s);
+  const retryOlder = attempt?.display !== display || attempt.date !== s.liveQuote.tradeDate ||
+    Date.now() - attempt.time >= 30 * 60000;
+  if (!periodLoad && !marketLoad && !loadBusy && !s.feed.quoteOnly && retryOlder &&
+      ['2H', '1D'].includes(display) && periodBars(bars, s.period, market).length <= AMPLITUDE_WINDOW) {
+    void choosePeriod(display);
+  } else if (!periodLoad) void refreshChartHistory(instance, manual);
   if (market.continuous || quoteBusy === instance) return;
   quoteBusy = instance;
   try {
@@ -2342,14 +2393,16 @@ function initChart() {
   const average = elements('drawingAverage');
   const drawingToolbar = createDrawingToolbar(elements('drawingTools'), (tool) => chart.setTool(tool));
   chart = createTradingChart(elements('plot'), {
-    onHover: (b) => writeOhlc(b || aggregated.at(-1)),
-    onDrawingAverage: (value, paneWidth) => {
+    onHover: (b, previous, stats) => writeOhlc(b || aggregated.at(-1), stats),
+    onAverage: (value, paneWidth) => {
       if (!s || !frameChoices.length) {
         average.hidden = true;
         return;
       }
       const period = periodLabel(effectivePeriod(s.period));
-      const label = period + ' · 平均波幅 ' + (value === null ? '—' : value.toFixed(2) + '%');
+      const name = s.live ? '前100根平均振幅' : '平均波幅';
+      const missing = s.live ? '—（样本不足）' : '—';
+      const label = period + ' · ' + name + ' ' + (value === null ? missing : value.toFixed(2) + '%');
       const center = (paneWidth / 2) + 'px';
       if (average.textContent !== label) average.textContent = label;
       if (average.style.left !== center) average.style.left = center;

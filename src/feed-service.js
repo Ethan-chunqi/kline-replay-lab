@@ -128,6 +128,7 @@ export async function loadChartFeed(marketId, base, options = {}) {
   if (!options.tradeDays) return recentChartFeed(marketId, base, options);
 
   const count = options.tradeDays, market = MARKETS.find(m => m.id === marketId);
+  const minimumBars = options.minimumBars || 0;
   if (!market || !Number.isInteger(count) || count < 1 || count > 60) throw Error('实时回看交易日参数无效。');
   const {signal} = options;
   const quote = await fetchMarketQuote(marketId, options);
@@ -140,7 +141,10 @@ export async function loadChartFeed(marketId, base, options = {}) {
     const input = source.bars.filter(bar => availableAtQuote(bar, base, quote, market));
     const depth = assessLiveDepth(marketId, base, input, quote.tradeDate, count, prior);
     const first = depth.expectedDates[0] || quote.tradeDate;
-    const bars = base === '1D' ? input : input.filter(b => exchangeClock(b.time, market).date >= first);
+    // Keep the trading-day audit unchanged. A longer display period can also
+    // need older, already available source candles for its rolling statistic.
+    const bars = base === '1D' ? input : input.filter((b, i) =>
+      i >= input.length - minimumBars || exchangeClock(b.time, market).date >= first);
     return {...source, bars, quote, symbol:quote.symbol, name:quote.name, quoteUrl:quote.quoteUrl,
       secid:quote.secid, contract:quote.contract, tradeDate:quote.tradeDate, asOf:quote.time, depth};
   };
@@ -151,7 +155,7 @@ export async function loadChartFeed(marketId, base, options = {}) {
         : fetchSecondaryHistory(marketId,quote.symbol,base,{signal}), calendar,
     ]);
     best = make(source, prior);
-    if (best.depth.complete && best.bars.length) return best;
+    if (best.depth.complete && best.bars.length >= Math.max(1, minimumBars)) return best;
   } catch { signal?.throwIfAborted(); }
 
   if (base === '1m' && (contract !== 'index' || supportsTencentIndex(marketId))) {
@@ -184,8 +188,12 @@ export async function loadChartFeed(marketId, base, options = {}) {
         if (merged.length > best.bars.length) candidate = make({...best, bars:merged,
           historySource:best.historySource + ' · 东方财富'},prior);
       }
-      if (candidate.bars.length && (!best?.bars.length || candidate.depth.completeDays > best.depth.completeDays
-        || (candidate.depth.completeDays === best.depth.completeDays && candidate.depth.barCount >= best.depth.barCount))) best = candidate;
+      // Prefer completed days, then verified candles inside the requested
+      // window. When both tie, keep the longer statistic history if requested.
+      const coverage = candidate.depth.completeDays - (best?.depth.completeDays || 0)
+        || candidate.depth.barCount - (best?.depth.barCount || 0);
+      const winsTie = !minimumBars || candidate.bars.length >= (best?.bars.length || 0);
+      if (candidate.bars.length && (!best?.bars.length || coverage > 0 || (coverage === 0 && winsTie))) best = candidate;
     }
   } catch (error) {
     signal?.throwIfAborted();

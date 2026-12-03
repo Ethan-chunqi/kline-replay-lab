@@ -4,7 +4,7 @@ const patterns = { solid: [], dashed: [7, 5], dotted: [1, 4] };
 const textFont = '12px system-ui, sans-serif';
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
-export function attachDrawings({ root, chart, priceSeries, callbacks, data, row, precision, palette, ready, inPane, startPan }) {
+export function attachDrawings({ root, chart, priceSeries, callbacks, data, row, precision, palette, ready, inPane, startPan, useDrawingMean }) {
   const timeAxis = chart.timeScale();
   const metrics = document.createElement('canvas').getContext('2d');
   metrics.font = textFont;
@@ -249,7 +249,8 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
     draw(target) {
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         let anchor = null, count = 0, total = 0;
-        const changes = items.map(lineChange);
+        const compareLines = useDrawingMean();
+        const changes = compareLines ? items.map(lineChange) : [];
         for (const change of changes) {
           if (change === null) continue;
           total += Math.abs(change);
@@ -268,13 +269,13 @@ export function attachDrawings({ root, chart, priceSeries, callbacks, data, row,
           const preview = { type: tool, points };
           const shape = geometry(preview, mediaSize);
           if (shape) {
-            const change = lineChange(preview);
+            const change = compareLines ? lineChange(preview) : null;
             const projectedMean = change === null ? mean : (total + Math.abs(change)) / (count + 1);
             paint(context, preview, shape, !hover, true, change, projectedMean);
           }
         }
         publishAnchor(anchor);
-        callbacks.onDrawingAverage?.(mean, mediaSize.width);
+        if (compareLines) callbacks.onAverage?.(mean, mediaSize.width);
       });
     },
   };

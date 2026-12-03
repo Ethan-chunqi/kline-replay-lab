@@ -1,4 +1,5 @@
-import { attachDrawings } from './drawing-layer.js?v=20261202purple';
+import { attachDrawings } from './drawing-layer.js?v=20261203amplitude';
+import { updateCandleAmplitudes } from './candle-amplitude.js';
 import {
   CandlestickSeries,
   ColorType,
@@ -175,6 +176,20 @@ export function createTradingChart(container, callbacks = {}) {
   let bars = [],
     rowIndex = new Map(),
     options = {};
+  let amplitudes = [], tierColors = readTierColors();
+  function readTierColors() {
+    const style = getComputedStyle(container);
+    return ['', ...['blue', 'orange', 'purple'].map(tier => style.getPropertyValue('--amplitude-' + tier).trim())];
+  }
+  function priceBar({time, open, high, low, close}, index) {
+    const bar = {time, open, high, low, close};
+    const color = tierColors[amplitudes[index]?.tier];
+    return color ? {...bar, color, borderColor: color, wickColor: color} : bar;
+  }
+  function updateDescription() {
+    root.setAttribute('aria-label', colors.description +
+      (options.liveSeries ? '。振幅超出前100根均值至少30%、50%、100%时分别标蓝、橙、紫。' : ''));
+  }
   let activeMarket, displayKey, levelsKey, lastPriceColor, lastSource, lastTime;
   let lastCount = 0;
   let ready = false,
@@ -211,6 +226,7 @@ export function createTradingChart(container, callbacks = {}) {
   }
   const drawing = attachDrawings({
     root, chart, priceSeries, callbacks, inPane, startPan,
+    useDrawingMean: () => !options.liveSeries,
     data: () => bars, row: (time) => rowIndex.get(isoKey(time)),
     precision: () => options.precision ?? 2, palette: () => colors, ready: () => ready,
   });
@@ -264,11 +280,13 @@ export function createTradingChart(container, callbacks = {}) {
     const next = activePalette();
     if (next === colors) return;
     colors = next;
-    root.setAttribute('aria-label', colors.description);
+    tierColors = readTierColors();
+    updateDescription();
     chart.applyOptions(chartColors(colors));
     const last = bars.at(-1);
     lastPriceColor = last && last.close < last.open ? colors.down : colors.up;
     priceSeries.applyOptions({ ...candleColors(colors), priceLineColor: lastPriceColor });
+    if (options.liveSeries) priceSeries.setData(bars.map(priceBar));
     drawing.themeChanged();
     levelsKey = undefined;
     displayLevels(options.levels);
@@ -317,6 +335,7 @@ export function createTradingChart(container, callbacks = {}) {
     if (changedMarket) {
       levelsKey = undefined;
       activeMarket = marketKey;
+      updateDescription();
     }
     ready = false;
     bars = visibleBars;
@@ -344,10 +363,10 @@ export function createTradingChart(container, callbacks = {}) {
       priceSeries.applyOptions({ priceLineColor: priceColor });
       lastPriceColor = priceColor;
     }
-    const priceBar = ({time, open, high, low, close}) => ({time, open, high, low, close});
+    amplitudes = next.liveSeries ? updateCandleAmplitudes(bars, amplitudes, incremental ? oldCount - 1 : 0) : [];
     if (incremental) {
-      priceSeries.update(priceBar(bars[oldCount - 1]));
-      if (bars.length > oldCount) priceSeries.update(priceBar(latest));
+      priceSeries.update(priceBar(bars[oldCount - 1], oldCount - 1));
+      if (bars.length > oldCount) priceSeries.update(priceBar(latest, bars.length - 1));
     } else priceSeries.setData(bars.map(priceBar));
     renderMarkers();
     displayLevels(options.levels);
@@ -361,17 +380,24 @@ export function createTradingChart(container, callbacks = {}) {
       chart.timeScale().setVisibleLogicalRange({ from: prevRange.from + shift, to: prevRange.to + shift });
     }
     ready = true;
+    showLiveMean();
+    return amplitudes.at(-1);
   }
 
+  function showLiveMean() {
+    if (options.liveSeries) callbacks.onAverage?.(amplitudes.at(-1)?.mean ?? null, chart.paneSize(0).width);
+  }
   chart.subscribeCrosshairMove((event) => {
     if (!ready) return;
     const idx = event.point ? rowIndex.get(isoKey(event.time)) : undefined;
-    callbacks.onHover?.(idx === undefined ? null : bars[idx], idx > 0 ? bars[idx - 1] : null);
+    callbacks.onHover?.(idx === undefined ? null : bars[idx], idx > 0 ? bars[idx - 1] : null,
+      idx === undefined ? amplitudes.at(-1) : amplitudes[idx]);
   });
   const observer = new ResizeObserver(() => {
     const width = root.clientWidth;
     if (width && Math.abs(width - lastWidth) > 120) resetView();
     lastWidth = width;
+    showLiveMean();
   });
   observer.observe(root);
 
