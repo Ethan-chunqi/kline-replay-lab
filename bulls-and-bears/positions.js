@@ -119,7 +119,8 @@ export function calculateFuturesPosition({lots,multiplier,tick,entry,mark,direct
     point:perPoint ? perPoint*direction : null, tick:perPoint && POSITIVE(tick) ? perPoint*tick*direction : null };
 }
 
-async function venueMark(symbol,sourceId,signal) {
+export async function venueMark(symbol,sourceId,signal) {
+  if (!perpetualSources[symbol]?.includes(sourceId)) return null;
   const binance = sourceId === 'binance-usdm';
   const bitget=sourceId==='bitget-usdt';
   const urls = bitget ? [bitgetPath('ticker',symbol)] : binance ? ['https://fapi.binance.com/fapi/v1/premiumIndex?symbol=' + symbol] :
@@ -137,13 +138,13 @@ async function venueMark(symbol,sourceId,signal) {
       const price = +row?.markPrice;
       const asOf = +(bitget ? row?.ts : raw.time);
       if (row?.symbol === symbol && POSITIVE(price) && Number.isSafeInteger(asOf) &&
-          asOf <= Date.now() + 3000 && Date.now() - asOf < QUOTE_FRESH) return { symbol,sourceId,price,asOf };
+          asOf <= Date.now() + 3000 && Date.now() - asOf < QUOTE_FRESH) return { symbol,sourceId,price,asOf,lastPrice:binance ? null : +(bitget ? row.lastPr : row.lastPrice) || null };
     } catch { /* Try another hostname of the same venue, or fall back to the last trade. */ }
   }
   return null;
 }
 
-export function createPositions(host,{t,onShare}) {
+export function createPositions(host,{t,onShare,onMark}) {
   host.innerHTML = '<div class="calc-grid"><div class="calc-controls"><div class="amount-row" id="capital-row">' + field('capital','principalLabel','capital') +
     '<label class="leverage position-field">' + label('杠杆倍数') + '<select id="leverage">' +
     leverages.map(l => '<option value="' + l + '">' + l + '×</option>').join('') + '</select></label></div>' +
@@ -363,7 +364,7 @@ export function createPositions(host,{t,onShare}) {
     const timeout = setTimeout(() => request.abort(),6000);
     try {
       const result = await venueMark(symbol,sourceId,request.signal);
-      if (result && !request.signal.aborted && state.market === 'perpetual' && state.symbol === symbol && state.sourceId === sourceId) mark = result;
+      if (result && !request.signal.aborted && state.market === 'perpetual' && state.symbol === symbol && state.sourceId === sourceId) { mark = result; onMark?.(result); }
     } catch { /* The synchronized last trade remains available while reconnecting. */ }
     finally {
       clearTimeout(timeout);

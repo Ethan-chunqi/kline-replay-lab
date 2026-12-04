@@ -15,12 +15,13 @@
   <link rel="icon" href="./brand/liushayu-avatar.jpg" type="image/jpeg">
   <link rel="apple-touch-icon" href="./brand/liushayu-avatar.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./market.css?v=20261122-market-v3">
+  <link rel="stylesheet" href="./market.css?v=20261204">
   <link rel="stylesheet" href="./share-dialog.css?v=20261122-poster-layout">
   <link rel="stylesheet" href="./rocket-dialog.css?v=20261122-editorial">
   <link rel="stylesheet" href="./position-extras.css?v=20261122-two-cards">
   <link rel="stylesheet" href="./market-art.css?v=20261122-market-v3">
   <link rel="stylesheet" href="./paper-trading.css?v=20261122-market-v3">
+  <link rel="stylesheet" href="./margin-ticket.css?v=20261204">
   <script>
     (() => {
       let saved;
@@ -49,6 +50,7 @@
       <a class="brand" href="#market" aria-label="刘鲨鱼 Bulls &amp; Bears"><img class="brand-mark" src="./brand/liushayu-avatar.jpg" width="36" height="36" alt=""><span>刘鲨鱼<small>Bulls &amp; Bears</small></span></a>
       <nav aria-label="主导航" data-i18n-aria="主导航">
         <a href="#market" class="nav-link active" id="nav-market"><svg><use href="#i-market"/></svg><span data-i18n="行情总览">行情总览</span></a>
+        <a href="#order-desk" class="nav-link" id="nav-order"><svg><use href="#i-candle"/></svg><span data-i18n="paperTitle">模拟开单</span></a>
         <a href="#calculator" class="nav-link" id="nav-calc"><svg><use href="#i-calc"/></svg><span data-i18n="positions">你的持仓</span></a>
       </nav>
       <div class="nav-meta">
@@ -74,7 +76,7 @@
     </section>
     <section class="hero" aria-labelledby="asset-name">
       <div class="quote">
-        <div class="asset-line"><img class="hero-coin" id="hero-coin" src="./coins/BTC.png" alt=""><h1 id="asset-name">BTC<span>USDT</span></h1><span class="pair" id="asset-kind">永续</span></div>
+        <div class="asset-line"><img class="hero-coin" id="hero-coin" src="./coins/BTC.png" alt=""><h1 id="asset-name">BTC<span>USDT</span></h1><span class="pair" id="asset-kind">永续</span><a class="desk-jump" href="#order-desk" data-i18n="paperTitle">模拟开单</a></div>
         <div class="price-line"><strong id="price">—</strong><span id="quote-unit">USDT</span></div>
         <div class="change-line"><span class="change-pill" id="change24">—</span><span id="change-name">24 小时涨跌幅</span></div>
         <div class="change-line" id="stock-details" hidden></div>
@@ -121,6 +123,10 @@
         <div class="chart-context" id="chart-context" hidden><span id="context-label"></span><button type="button" id="back-latest" data-i18n="返回最新">返回最新</button></div>
       </section>
     </div>
+    <section id="order-desk" aria-label="模拟开单" data-i18n-aria="paperTitle">
+      <div id="margin-trading" hidden></div>
+      <div class="card paper-panel" id="paper-trading" hidden></div>
+    </section>
     <section class="card calculator" id="calculator" aria-labelledby="calc-title" data-direction-colors="default">
       <div class="card-head"><div class="title-line"><span class="heading-icon"><svg><use href="#i-calc"/></svg></span><h2 id="calc-title" data-i18n="positions">你的持仓</h2></div><div class="direction-tools">
           <button type="button" id="direction-toggle" class="direction-toggle" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h15l-4-4m5 12H5l4 4"/></svg><span data-i18n="swapDirectionColors">互换多空颜色</span></button>
@@ -128,7 +134,6 @@
         </div></div>
       <div id="position-panel"></div>
     </section>
-    <section class="card paper-panel" id="paper-trading" aria-label="模拟开单" data-i18n-aria="paperTitle"></section>
     <aside class="signature">
       <div class="signature-inner">
         <p class="signature-name">刘鲨鱼 <span>AI × Crypto</span></p>
@@ -141,6 +146,6 @@
     </aside>
     <footer><span><i class="source-dot"></i><span id="foot-source"></span><span class="divider">/</span><span id="zone-label"></span><a id="evidence" target="_blank" rel="noopener noreferrer" data-i18n="东方财富期货" hidden>东方财富期货</a><span class="divider">/</span><a href="./vendor/lightweight-charts-NOTICE.txt" target="_blank" rel="noopener" data-i18n="图表版权">图表版权</a><span class="divider">/</span><a href="./brand/SOURCES.md" target="_blank" rel="noopener" data-i18n="artCredit">图片来源</a></span><span id="updated"></span></footer>
   </main>
-  <script type="module" src="./app.js?v=20261122-pnl-readable"></script>
+  <script type="module" src="./app.js?v=20261204-margin"></script>
 </body>
 </html>

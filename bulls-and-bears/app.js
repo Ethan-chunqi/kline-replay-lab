@@ -1,5 +1,6 @@
 import {equityLogos} from './equities/logos.js?v=20261122-market-v3';
 import {reveal,quoteTick} from './motion.js?v=20261122-market-v3';
+import {createMarginDesk} from './margin-desk.js?v=20261204';
 import {createPaperTrading} from './paper-trading.js?v=20261122-share';
 import {startFeed} from './feed.js?v=20261122-market-v3';
 import {createCycleTracker} from './cycle.js?v=20261122-share';
@@ -12,7 +13,7 @@ import {createMoveVolumes,describeMoves,marketTime,marketStamp} from './move-con
 import {getCryptoBars,loadCryptoYear,shareCycleBars,currentCryptoDay} from './crypto-intervals.js?v=20261122-share';
 import {loadFutureYear} from './futures/year.js?v=20261122-market-v3';
 import {equityCatalog, startEquityFeed, loadEquityWindow, loadAiCaps} from './equities/feed.js?v=20261122-frozen-equity';
-import {createPositions} from './positions.js?v=20261122-two-cards';
+import {createPositions,venueMark} from './positions.js?v=20261204';
 import {futureCatalog,startIndexFutureFeed,loadFutureWindow} from './futures/feed.js?v=20261122-frozen-future';
 import {t, languages, localeFor, dateTime, clockTime, ageText, applyI18n} from './i18n.js?v=20261122-two-cards';
 import {percent} from './metrics.js?v=20261122-market-v3';
@@ -186,10 +187,11 @@ function renderMinuteRange(range) {
 }
 const chart=createChartView($('chart'),candle=>{hover=candle;ohlc();},{onMinuteRange:renderMinuteRange});
 const paperTrading=createPaperTrading($('paper-trading'),{t,localeFor,dateTime});
+const marginDesk=createMarginDesk($('margin-trading'),{venueMark});
 const shareDialog=createShareDialog({capture:captureShareModel,t});
 const rocketDialog=createRocketDialog({getModel:signal=>captureShareModel('long',{chartOnly:true,signal})?.report()});
 $('rocket-video').addEventListener('click',()=>rocketDialog.open());
-const positions=createPositions($('position-panel'),{t,onShare:(side,style)=>{
+const positions=createPositions($('position-panel'),{t,onMark:marginDesk.mark,onShare:(side,style)=>{
   const cardLabel=side==='savings'?'shareSavingsStyle':isCrypto()||isFuture()?'shareContractStyle':'sharePnlStyle';
   shareDialog.open(side,style,cardLabel);
 }});
@@ -417,7 +419,10 @@ const cycle=createCycleTracker(result=>{
 });
 let previousPrice=null,previousFeed='';
 function renderQuote() {
-  paperTrading.update(asset,data,lang);
+  $('margin-trading').hidden=!isCrypto();
+  $('paper-trading').hidden=isCrypto();
+  if(!isCrypto())paperTrading.update(asset,data,lang);
+  marginDesk.update(asset,data,lang);
   const st=data.status,stock=!isCrypto();
   const statusLabel=({loading:'statusLoading',live:stock?'证券行情':'statusLive',stale:'statusStale',offline:'statusOffline',snapshot:'stockSnapshot',delayed:'延迟行情',closed:'已收盘'})[st] || 'stockSnapshot';
   $('connection').dataset.status=st;write('status-label',translate(stock && st==='snapshot' ? (data.sessionLabel || 'stockSnapshot') : statusLabel));
@@ -620,9 +625,16 @@ $('theme').addEventListener('change',event=>{
 });
 systemTheme.addEventListener('change',()=>{if(themeMode==='system') refreshTheme();});
 $('language').addEventListener('change',e=>{lang=e.target.value;save('bulls-bears-language',lang);applyLanguage();});
-for(const a of document.querySelectorAll('nav a,.brand'))a.addEventListener('click',()=>{
-  const calc=a.hash==='#calculator';$('nav-market').classList.toggle('active',!calc);$('nav-calc').classList.toggle('active',calc);
-});
+function syncNav() {
+  const hash=['#order-desk','#calculator'].includes(location.hash)?location.hash:'#market';
+  for(const a of document.querySelectorAll('nav .nav-link')) {
+    const active=a.hash===hash;
+    a.classList.toggle('active',active);
+    if(active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('hashchange',syncNav);
+syncNav();
 
 function plotSpark() {
   sparkFrame = 0;

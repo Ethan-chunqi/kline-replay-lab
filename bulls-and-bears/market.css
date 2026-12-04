@@ -151,3 +151,19 @@
 
 .chart-legends .legend .gold-bar {width:8px;height:12px;border:1px solid #ffe325;border-radius:2px;background:#fff28a;box-shadow:0 0 6px #ffde3ca8;}
 [data-theme=light] .chart-legends .legend .gold-bar {border-color:#795100;background:#ffe32b;box-shadow:0 0 5px #ffbc409c;}
+
+/* Keep the trading entry reachable on narrow screens where the nav is hidden. */
+.desk-jump {display:inline-flex;align-items:center;min-height:30px;padding:3px 9px;border:1px solid var(--line-light);border-radius:5px;color:var(--gold);font-size:.8rem;font-weight:650;white-space:nowrap}
+.desk-jump:hover {background:var(--selected);border-color:var(--chart-accent)}
+#order-desk {margin-top:14px;min-width:0;scroll-margin-top:12px}
+@media(min-width:801px){.desk-jump{display:none}}
+@media(min-width:651px) and (max-width:1050px){
+  .topbar{height:auto}
+  .nav-inner{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;padding-block:8px 0}
+  .nav-inner .brand{grid-area:1/1}
+  .nav-inner .nav-meta{grid-area:1/2;justify-self:end;margin:0}
+  .nav-inner nav{grid-area:2/1/3/3;min-height:35px;align-items:stretch}
+  .nav-inner nav a{height:auto}
+  .market-tools .asset-switcher{flex-basis:100%;padding-left:0;border-left:0}
+  .market-tools .contracts{flex-wrap:wrap}
+}
