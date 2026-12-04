@@ -1,6 +1,7 @@
 import {equityLogos} from './equities/logos.js?v=20261122-market-v3';
 import {reveal,quoteTick} from './motion.js?v=20261122-market-v3';
-import {createMarginDesk} from './margin-desk.js?v=20261204';
+import {createMarginDesk} from './margin-desk.js?v=20261204-live';
+import {watchBinanceOverview,supportedBinance} from './binance-subscriptions.js?v=20261204-live';
 import {createPaperTrading} from './paper-trading.js?v=20261122-share';
 import {startFeed} from './feed.js?v=20261122-market-v3';
 import {createCycleTracker} from './cycle.js?v=20261122-share';
@@ -191,7 +192,7 @@ const marginDesk=createMarginDesk($('margin-trading'),{venueMark});
 const shareDialog=createShareDialog({capture:captureShareModel,t});
 const rocketDialog=createRocketDialog({getModel:signal=>captureShareModel('long',{chartOnly:true,signal})?.report()});
 $('rocket-video').addEventListener('click',()=>rocketDialog.open());
-const positions=createPositions($('position-panel'),{t,onMark:marginDesk.mark,onShare:(side,style)=>{
+const positions=createPositions($('position-panel'),{t,onShare:(side,style)=>{
   const cardLabel=side==='savings'?'shareSavingsStyle':isCrypto()||isFuture()?'shareContractStyle':'sharePnlStyle';
   shareDialog.open(side,style,cardLabel);
 }});
@@ -446,6 +447,7 @@ function renderQuote() {
   }
   previousFeed=feedKey;previousPrice=data.price;
   write('price',priceText);day=isCrypto()?data.candles.slice(-96):(data.sessionCandles || []);
+  if(isCrypto()&&day.length<96)day=[];
   const first=day[0],basis=isCrypto()?first?.open:isFuture()?(data.prevSettlement ?? data.prevClose):data.prevClose;
   const delta=basis && data.price ? percent(data.price,basis) : NaN;
   write('change24',signedPercent(delta));$('change24').dataset.tone=delta>0?'positive':delta<0?'negative':'neutral';
@@ -483,7 +485,7 @@ function accept(next) {
 function subscribe() {
   stopFeed?.();const id=++subscription;
   const change=next=>{if(id===subscription) accept(next);};
-  if(isCrypto()) stopFeed=startFeed(change,asset.symbol);
+  if(isCrypto()) stopFeed=supportedBinance(asset.symbol)?watchBinanceOverview(asset.symbol,change):startFeed(change,asset.symbol);
   else if(isFuture()) stopFeed=startIndexFutureFeed(change,asset.symbol,interval);
   else stopFeed=startEquityFeed(change,asset.symbol,interval);
 }

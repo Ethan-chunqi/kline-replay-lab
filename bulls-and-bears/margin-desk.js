@@ -1,183 +1,161 @@
 import {createAccount, preview, open, close, tick} from './margin-engine.js?v=20261204';
-import {createMarginReplay} from './margin-replay.js?v=20261204';
-import {createMarginTicket} from './margin-ticket.js?v=20261204';
-import {paperAccess} from './paper-trading.js?v=20261122-share';
+import {createMarginTicket} from './margin-ticket.js?v=20261204-live';
+import {listenBinance,supportedBinance} from './binance-subscriptions.js?v=20261204-live';
 import {perpetualSources} from './perpetuals.js?v=20261122-market-v3';
 
-const ns='bb-margin/v1/', liveId='live';
-const keyOf=(symbol,venue)=>symbol+'/'+venue;
-const fresh=(ms,now)=>Number.isSafeInteger(ms) && ms<=now+3000 && now-ms<=16000;
-const pos=n=>Number.isFinite(n)&&n>0;
-const available=()=>navigator.onLine!==false && !document.hidden;
+const storageKey='bb-margin/v1/live', intervalKey='bb-margin/live-interval', venue='binance-usdm';
+const intervals=['1m','5m','15m','1h'], keyOf=symbol=>symbol+'/'+venue;
+const fresh=(ms,now=Date.now())=>Number.isSafeInteger(ms)&&ms<=now+1500&&now-ms<=16000;
+const positive=n=>Number.isFinite(n)&&n>0;
+const available=()=>navigator.onLine!==false&&!document.hidden;
 
 export function createMarginDesk(host,{venueMark}) {
-  const books=new Map(), marks=new Map(), watches=new Map();
-  let asset,quote,lang='zh',message='',mode='replay',disposed=false,storageOK=true;
-  try{if(localStorage.getItem(ns+'mode')==='live')mode='live';}catch{}
-  function read(book) {
-    let raw;
-    try{raw=localStorage.getItem(ns+book.id);}catch{storageOK=false;return;}
-    if(raw===book.raw)return;
-    let saved;
-    try{saved=JSON.parse(raw);}catch{}
-    book.account=createAccount(saved?.account);
-    book.replay=book.symbol?createMarginReplay(book.symbol,saved?.cursor):null;
-    book.frame=book.replay?.current();
-    book.raw=raw;
+  let account=createAccount(),raw,storageOK=true,asset,lang='zh',interval='1m',active=null,message='',disposed=false;
+  let currentStream='',stopActive=null,frame=0;
+  const prices=new Map(),otherStreams=new Map(),legacyWatches=new Map();
+  function read() {
+    try{
+      const value=localStorage.getItem(storageKey);
+      if(value!==raw){
+        let saved;try{saved=JSON.parse(value);}catch{}
+        account=createAccount(saved?.account);raw=value;
+      }
+    }catch{storageOK=false;}
   }
-  function bookFor(symbol) {
-    const id=symbol?'replay/'+symbol:liveId;
-    if(!books.has(id)){
-      const replay=symbol?createMarginReplay(symbol):null;
-      const book={id,symbol,raw:undefined,account:createAccount(),replay,frame:replay?.current()};
-      books.set(id,book);read(book);
-    }
-    return books.get(id);
+  read();
+  try{const v=localStorage.getItem(intervalKey);if(intervals.includes(v))interval=v;}catch{}
+  function paint(){
+    if(!disposed&&asset?.region==='crypto')ticket.update(model());
   }
-  const currentBook=()=>mode==='live'?bookFor(null):bookFor(asset.symbol);
-  // Account and historical cursor advance in one storage write. On supporting
-  // browsers the lock also serializes independent tabs using the same account.
-  async function transaction(book,apply) {
-    function run() {
+  function schedule(){
+    if(disposed||frame||document.hidden)return;
+    frame=requestAnimationFrame(()=>{frame=0;paint();});
+  }
+  async function transaction(apply) {
+    function run(){
       if(disposed)return;
-      if(storageOK)read(book);
-      if(apply()) {
-        const raw=JSON.stringify({account:book.account,cursor:book.frame?.cursor});
-        try {localStorage.setItem(ns+book.id,raw);book.raw=raw;}catch{storageOK=false;}
+      if(storageOK)read();
+      if(apply()){
+        const value=JSON.stringify({account});
+        try{localStorage.setItem(storageKey,value);raw=value;}catch{storageOK=false;}
       }
-      paint();
+      reconcile();schedule();
     }
-    if(navigator.locks)await navigator.locks.request(ns+book.id,run);
-    else run();
+    if(navigator.locks)await navigator.locks.request(storageKey,run);else run();
   }
-  function liveQuote(key) {
-    const now=Date.now(),m=marks.get(key);
-    if(!available() || !m || !fresh(m.asOf,now))return null;
-    const matched=asset?.region==='crypto' && quote && key===keyOf(asset.symbol,quote.sourceId);
-    const trade=matched && !paperAccess(asset,quote,now,true)?{price:quote.price,time:quote.asOf}:
-      pos(m.lastPrice) && fresh(m.lastAt,now)?{price:m.lastPrice,time:m.lastAt}:null;
-    return trade && {key,price:trade.price,markPrice:m.price,time:Math.max(trade.time,m.asOf)};
+  function fill(key) {
+    const s=prices.get(key);
+    if(!s||!available()||!fresh(s.lastAt)||!fresh(s.markAt)||!positive(s.price)||!positive(s.markPrice))return null;
+    return {key,price:s.price,markPrice:s.markPrice,time:Math.max(s.lastAt,s.markAt)};
   }
-  function getContext() {
-    const book=currentBook(),account=book.account,replaying=mode==='replay',f=book.frame;
-    const source=replaying?f.venue:quote.source||'',venue=replaying?f.sourceId:quote.sourceId;
-    const key=keyOf(asset.symbol,venue);
-    const snap=replaying?{key,price:f.price,markPrice:f.price,time:f.asOf}:liveQuote(key);
-    return {book,account,key,source,snap,f,replaying};
-  }
-  function model() {
-    const {book,account,key,source,snap,f,replaying}=getContext();
-    return {mode,lang,symbol:asset.symbol,key,source,price:snap?.price??(replaying?null:quote.price),
-      markPrice:snap?.markPrice??null,time:snap?.time??(replaying?null:quote.asOf),priceDigits:asset.digits,
-      account,step:f?f.cursor+1:null,totalSteps:f?.total,hasNext:!!f&&!f.done,
-      canTrade:!!snap&&(!replaying||!f.done),chartInterval:'15m',bars:replaying?f.history:(quote.candles||[]).slice(-48),
-      preview:order=>snap?preview(account,{...order,...snap,symbol:asset.symbol}):{error:'quote'},
-      canClose:id=>{const p=book.account.positions.find(p=>p.id===id);const q=replaying?snap:liveQuote(p?.key);return !!p&&q?.key===p.key&&q.time>=p.markedAt;},
-      message:storageOK?message:'storage'};
-  }
-  function paint(){if(!disposed&&asset?.region==='crypto')ticket.update(model());}
-  function action(kind,arg) {
-    if(asset?.region!=='crypto')return;
-    const initial=getContext(),{book}=initial,at=initial.f?.cursor,initialSymbol=asset.symbol,initialMode=mode;
-    return transaction(book,()=>{
-      if(asset.symbol!==initialSymbol||mode!==initialMode)return false;
-      const {account,snap,f,replaying,key}=getContext();
-      if(kind!=='reset' && (key!==initial.key||f?.cursor!==at)){message='unavailable';return false;}
-      if(kind==='reset'){
-        book.account=createAccount();
-        if(book.symbol){book.replay=createMarginReplay(book.symbol);book.frame=book.replay.current();}
-        message='reset';return true;
-      }
-      if(kind==='next'){
-        if(!replaying||!f||f.done){message='end';return false;}
-        const n=book.frame=book.replay.step(),b=n.bar;
-        const events=tick(account,{key,price:n.price,time:n.asOf,barStart:b.time,barEnd:n.asOf,barOpen:b.open,low:b.low,high:b.high});
-        message=events.length?'liquidated':n.done?'end':'';
-        return true;
-      }
-      if(kind==='open'){
-        if(!snap||replaying&&f.done){message=replaying&&f.done?'end':'unavailable';return false;}
-        const result=open(account,{...arg,...snap,symbol:asset.symbol});
-        message=result.error==='funds'?'insufficient':result.error?'invalid':'opened';
-        return !result.error;
-      }
-      const p=account.positions.find(p=>p.id===arg),q=replaying?snap:liveQuote(p?.key);
-      if(!p||!q){message='unavailable';return false;}
-      const result=close(account,arg,q);
-      message=result.error?'unavailable':result.position.reason==='liquidation'?'liquidated':'closed';
-      return !result.error;
-    });
-  }
-  const ticket=createMarginTicket(host,{onMode(value){
-    if(!['replay','live'].includes(value)||mode===value)return;
-    mode=value;message='';try{localStorage.setItem(ns+'mode',value);}catch{}
-    paint();watch();
-  },onNext:()=>action('next'),onReset:()=>action('reset'),onOpen:order=>action('open',order),onClose:id=>action('close',id)});
-
-  // The existing positions panel already polls the selected contract's mark.
-  // Continue polling the venue of other open live positions, including after
-  // a switch of market, provided the page is visible.
-  function receive(mark) {
-    if(disposed||!available()||!mark||!perpetualSources[mark.symbol]?.includes(mark.sourceId)||
-       !pos(mark.price)||!fresh(mark.asOf,Date.now()))return;
-    const key=keyOf(mark.symbol,mark.sourceId),prev=marks.get(key);
-    if(prev && mark.asOf<prev.asOf)return;
-    const lastPrice=pos(mark.lastPrice)?mark.lastPrice:prev?.lastPrice;
-    const lastAt=pos(mark.lastPrice)?mark.lastAt??mark.asOf:prev?.lastAt;
-    marks.set(key,{...mark,lastPrice,lastAt});
-    const book=bookFor(null);
-    if(book.account.positions.some(p=>p.key===key&&p.markedAt<=mark.asOf)) {
-      void transaction(book,()=>{
-        if(!book.account.positions.some(p=>p.key===key&&p.markedAt<=mark.asOf))return false;
-        const events=tick(book.account,{key,price:mark.price,time:mark.asOf});
-        if(events.length&&mode==='live')message='liquidated';
+  function receive(key,s) {
+    if(disposed||!available())return;
+    const prev=prices.get(key)||{},next={...prev};
+    if(positive(s.price)&&fresh(s.lastAt)&&!(prev.lastAt>s.lastAt)){next.price=s.price;next.lastAt=s.lastAt;}
+    const updateMark=positive(s.markPrice)&&fresh(s.markAt)&&!(prev.markAt>s.markAt);
+    if(updateMark){next.markPrice=s.markPrice;next.markAt=s.markAt;}
+    prices.set(key,next);
+    if(updateMark && (s.markPrice!==prev.markPrice||s.markAt!==prev.markAt)
+        && account.positions.some(p=>p.key===key&&p.markedAt<=s.markAt)){
+      void transaction(()=>{
+        if(!account.positions.some(p=>p.key===key&&p.markedAt<=s.markAt))return false;
+        const events=tick(account,{key,price:s.markPrice,time:s.markAt});
+        if(events.length)message='liquidated';
         return true;
       });
-    }else if(mode==='live')paint();
-  }
-  async function poll(key) {
-    const [symbol,venue]=key.split('/');
-    if(!perpetualSources[symbol]?.includes(venue))return;
-    const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),6500);
-    watches.set(key,{ac,after:Date.now()+5500});
-    try{
-      const market=await venueMark(symbol,venue,ac.signal);
-      if(!market)return;
-      // Binance premiumIndex supplies only a mark. Fetch the last transaction
-      // separately so a manual close always pays a simulated market fill.
-      if(venue==='binance-usdm') {
-        receive(market);
-        const res=await fetch('https://fapi.binance.com/fapi/v2/ticker/price?symbol='+encodeURIComponent(symbol),{signal:ac.signal,cache:'no-store',credentials:'omit'});
-        if(res.ok){
-          const r=await res.json();
-          if(r.symbol===symbol&&pos(+r.price)&&fresh(+r.time,Date.now())){market.lastPrice=+r.price;market.lastAt=+r.time;}
-        }
-      }
-      if(!ac.signal.aborted)receive(market);
-    }catch{}finally{clearTimeout(timer);watches.set(key,{after:Date.now()+4000});}
-  }
-  function watch(){
-    if(disposed||!available())return;
-    const now=Date.now();
-    for(const key of new Set(bookFor(null).account.positions.map(p=>p.key))) {
-      const active=asset?.region==='crypto'&&quote&&key===keyOf(asset.symbol,quote.sourceId)&&!paperAccess(asset,quote,now,true);
-      const w=watches.get(key);
-      if(!active&&!w?.ac&&!(w?.after>now))void poll(key);
     }
   }
-  function heartbeat(){if(!document.hidden){watch();if(mode==='live')paint();}}
+  function activeFill() {
+    // A confirmed tick from an old interval or the page's other venues cannot
+    // make a disconnected, newly selected chart executable.
+    if(!active||active.status!=='live'||!active.candles?.length||!fresh(active.chartAt)||!fresh(active.lastAt)||!fresh(active.markAt))return null;
+    return fill(keyOf(asset.symbol));
+  }
+  function model(){
+    const key=keyOf(asset.symbol),snap=activeFill(),tFresh=fresh(active?.lastAt)&&positive(active?.price);
+    const mFresh=fresh(active?.markAt)&&positive(active?.markPrice),cFresh=fresh(active?.chartAt)&&!!active?.candles?.length;
+    const feedStatus=!supportedBinance(asset.symbol)||active?.status==='unsupported'?'unsupported':
+      !available()?'offline':snap?'live':tFresh&&cFresh&&!mFresh?'markWait':
+      active?.status==='offline'?'offline':(active?.status==='stale'||active?.lastAt||active?.chartAt)?'stale':'connecting';
+    return {symbol:asset.symbol,interval,chartInterval:interval,lang,mode:'live',key,source:'Binance',
+      price:tFresh?active.price:null,markPrice:mFresh?active.markPrice:null,time:active?.chartAt||active?.lastAt||null,
+      tradeTime:active?.lastAt,markTime:active?.markAt,chartStale:!cFresh,feedStatus,priceDigits:asset.digits,
+      bars:active?.candles||[],account,canTrade:!!snap,preview:order=>snap?preview(account,{...order,...snap,symbol:asset.symbol}):{error:'quote'},
+      canClose:id=>{const p=account.positions.find(p=>p.id===id);const q=p&&(p.key===key?activeFill():fill(p.key));return !!q&&q.time>=p.markedAt;},
+      message:storageOK?message:'storage'};
+  }
+  function action(kind,arg){
+    if(asset?.region!=='crypto')return;
+    const symbol=asset.symbol,stream=currentStream;
+    void transaction(()=>{
+      if(asset.symbol!==symbol||currentStream!==stream)return false;
+      if(kind==='reset'){account=createAccount();message='reset';return true;}
+      if(kind==='open'){
+        const q=activeFill();
+        if(!q){message='unavailable';return false;}
+        const r=open(account,{...arg,...q,symbol});
+        message=r.error==='funds'?'insufficient':r.error?'invalid':'opened';return !r.error;
+      }
+      const p=account.positions.find(p=>p.id===arg),q=p&&(p.key===keyOf(symbol)?activeFill():fill(p.key));
+      if(!p||!q){message='unavailable';return false;}
+      const r=close(account,arg,q);
+      message=r.error?'unavailable':r.position.reason==='liquidation'?'liquidated':'closed';return !r.error;
+    });
+  }
+  const ticket=createMarginTicket(host,{onReset:()=>action('reset'),onOpen:o=>action('open',o),onClose:id=>action('close',id),
+    onInterval:v=>{if(intervals.includes(v)&&interval!==v){interval=v;message='';try{localStorage.setItem(intervalKey,v);}catch{}
+      reconcile();paint();}}});
+
+  // Previous versions allowed other venues in the live wallet. Continue to
+  // mark and close those existing legs at their original venue, without ever
+  // using these prices in the Binance chart or accepting new orders on them.
+  async function watchLegacy(key) {
+    const [symbol,source]=key.split('/');
+    if(source===venue||!perpetualSources[symbol]?.includes(source))return;
+    const w=legacyWatches.get(key);
+    if(w?.ac||w?.after>Date.now())return;
+    const ac=new AbortController();legacyWatches.set(key,{ac});
+    const timer=setTimeout(()=>ac.abort(),6500);
+    try{
+      const s=await venueMark(symbol,source,ac.signal);
+      if(s&&!ac.signal.aborted)receive(key,{price:s.lastPrice,lastAt:s.asOf,markPrice:s.price,markAt:s.asOf});
+    }catch{}finally{clearTimeout(timer);legacyWatches.set(key,{after:Date.now()+4000});schedule();}
+  }
+  function reconcile(){
+    if(disposed)return;
+    const selected=asset?.region==='crypto'&&supportedBinance(asset.symbol)?asset.symbol:null;
+    const id=selected?selected+'/'+interval:'';
+    if(id!==currentStream){
+      stopActive?.();stopActive=null;currentStream=id;active=null;
+      if(selected)stopActive=listenBinance(selected,interval,s=>{
+        if(currentStream!==id||s.symbol!==selected||s.sourceId!==venue||s.interval!==interval)return;
+        active=s;
+        receive(keyOf(selected),s);schedule();
+      });
+    }
+    const positions=new Set(account.positions.map(p=>p.key));
+    const wanted=new Set([...positions].filter(k=>k.endsWith('/'+venue)&&k!==keyOf(selected)));
+    for(const [k,stop] of otherStreams)if(!wanted.has(k)){stop();otherStreams.delete(k);}
+    for(const k of wanted)if(!otherStreams.has(k)){
+      const [symbol]=k.split('/');
+      if(supportedBinance(symbol))otherStreams.set(k,listenBinance(symbol,'1m',s=>{
+        if(s.symbol===symbol&&s.sourceId===venue)receive(k,s);
+      }));
+    }
+    if(available())for(const k of positions)if(!k.endsWith('/'+venue))void watchLegacy(k);
+  }
+  function heartbeat(){if(available()){reconcile();schedule();}}
   const timer=setInterval(heartbeat,1000);
-  const sync=e=>{if(e.key===null||e.key?.startsWith(ns)) {
-    for(const b of books.values())if(e.key===null||e.key===ns+b.id)read(b);
-    paint();watch();
-  }};
+  const sync=e=>{if(e.key===null||e.key===storageKey){read();reconcile();schedule();}};
   window.addEventListener('storage',sync);
   window.addEventListener('online',heartbeat);window.addEventListener('offline',paint);
   document.addEventListener('visibilitychange',heartbeat);
-  return {mark:receive,update(a,q,l){
-    if(asset?.symbol!==a.symbol)message='';
-    asset=a;quote=q;lang=l;paint();
-  },destroy(){disposed=true;ticket.destroy();clearInterval(timer);for(const w of watches.values())w.ac?.abort();
+  return {update(a,q,l){
+    const changed=asset?.symbol!==a.symbol||lang!==l;if(changed)message='';
+    asset=a;lang=l;reconcile();if(changed)paint();else schedule();
+  },destroy(){disposed=true;ticket.destroy();clearInterval(timer);cancelAnimationFrame(frame);stopActive?.();
+    for(const stop of otherStreams.values())stop();
+    for(const w of legacyWatches.values())w.ac?.abort();
     document.removeEventListener('visibilitychange',heartbeat);window.removeEventListener('online',heartbeat);
     window.removeEventListener('offline',paint);window.removeEventListener('storage',sync);}};
 }
