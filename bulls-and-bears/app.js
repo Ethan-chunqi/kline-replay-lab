@@ -1,6 +1,6 @@
 import {equityLogos} from './equities/logos.js?v=20261122-market-v3';
 import {reveal,quoteTick} from './motion.js?v=20261122-market-v3';
-import {createMarginDesk} from './margin-desk.js?v=20261204-live';
+import {createMarginDesk} from './margin-desk.js?v=20261205-accounts';
 import {watchBinanceOverview,supportedBinance} from './binance-subscriptions.js?v=20261204-live';
 import {createPaperTrading} from './paper-trading.js?v=20261122-share';
 import {startFeed} from './feed.js?v=20261122-market-v3';

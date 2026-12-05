@@ -1,28 +1,20 @@
 import {createAccount, preview, open, close, tick} from './margin-engine.js?v=20261204';
-import {createMarginTicket} from './margin-ticket.js?v=20261204-live';
+import {createMarginAccounts} from './margin-accounts.js?v=20261205-accounts';
+import {createMarginTicket} from './margin-ticket.js?v=20261205-accounts';
 import {listenBinance,supportedBinance} from './binance-subscriptions.js?v=20261204-live';
 import {perpetualSources} from './perpetuals.js?v=20261122-market-v3';
 
-const storageKey='bb-margin/v1/live', intervalKey='bb-margin/live-interval', venue='binance-usdm';
+const intervalKey='bb-margin/live-interval', venue='binance-usdm';
 const intervals=['1m','5m','15m','1h'], keyOf=symbol=>symbol+'/'+venue;
 const fresh=(ms,now=Date.now())=>Number.isSafeInteger(ms)&&ms<=now+1500&&now-ms<=16000;
 const positive=n=>Number.isFinite(n)&&n>0;
 const available=()=>navigator.onLine!==false&&!document.hidden;
 
 export function createMarginDesk(host,{venueMark}) {
-  let account=createAccount(),raw,storageOK=true,asset,lang='zh',interval='1m',active=null,message='',disposed=false;
+  const accounts=createMarginAccounts();
+  let asset,lang='zh',interval='1m',active=null,message='',disposed=false;
   let currentStream='',stopActive=null,frame=0;
   const prices=new Map(),otherStreams=new Map(),legacyWatches=new Map();
-  function read() {
-    try{
-      const value=localStorage.getItem(storageKey);
-      if(value!==raw){
-        let saved;try{saved=JSON.parse(value);}catch{}
-        account=createAccount(saved?.account);raw=value;
-      }
-    }catch{storageOK=false;}
-  }
-  read();
   try{const v=localStorage.getItem(intervalKey);if(intervals.includes(v))interval=v;}catch{}
   function paint(){
     if(!disposed&&asset?.region==='crypto')ticket.update(model());
@@ -31,17 +23,14 @@ export function createMarginDesk(host,{venueMark}) {
     if(disposed||frame||document.hidden)return;
     frame=requestAnimationFrame(()=>{frame=0;paint();});
   }
-  async function transaction(apply) {
-    function run(){
-      if(disposed)return;
-      if(storageOK)read();
-      if(apply()){
-        const value=JSON.stringify({account});
-        try{localStorage.setItem(storageKey,value);raw=value;}catch{storageOK=false;}
-      }
-      reconcile();schedule();
-    }
-    if(navigator.locks)await navigator.locks.request(storageKey,run);else run();
+  async function transaction(id,apply) {
+    await accounts.change(id,wallet=>!disposed&&apply(wallet));
+    reconcile();schedule();
+  }
+  function selectAccount(id) {
+    accounts.select(id);
+    message='';
+    paint();
   }
   function fill(key) {
     const s=prices.get(key);
@@ -55,12 +44,14 @@ export function createMarginDesk(host,{venueMark}) {
     const updateMark=positive(s.markPrice)&&fresh(s.markAt)&&!(prev.markAt>s.markAt);
     if(updateMark){next.markPrice=s.markPrice;next.markAt=s.markAt;}
     prices.set(key,next);
-    if(updateMark && (s.markPrice!==prev.markPrice||s.markAt!==prev.markAt)
-        && account.positions.some(p=>p.key===key&&p.markedAt<=s.markAt)){
-      void transaction(()=>{
-        if(!account.positions.some(p=>p.key===key&&p.markedAt<=s.markAt))return false;
+    if(!updateMark || (s.markPrice===prev.markPrice && s.markAt===prev.markAt))return;
+    const needsMark=p=>p.key===key&&(p.markedAt<s.markAt||(p.markedAt===s.markAt&&p.mark!==s.markPrice));
+    for(const [id,wallet] of accounts.wallets){
+      if(!wallet.account.positions.some(needsMark))continue;
+      void transaction(id,({account})=>{
+        if(!account.positions.some(needsMark))return false;
         const events=tick(account,{key,price:s.markPrice,time:s.markAt});
-        if(events.length)message='liquidated';
+        if(events.length&&accounts.selected===id)message='liquidated';
         return true;
       });
     }
@@ -72,6 +63,8 @@ export function createMarginDesk(host,{venueMark}) {
     return fill(keyOf(asset.symbol));
   }
   function model(){
+    const accountId=accounts.selected, {account}=accounts.wallets.get(accountId);
+    const choices=Array.from(accounts.wallets,([id,wallet])=>({id,name:wallet.name})).sort((a,b)=>Number(a.id)-Number(b.id));
     const key=keyOf(asset.symbol),snap=activeFill(),tFresh=fresh(active?.lastAt)&&positive(active?.price);
     const mFresh=fresh(active?.markAt)&&positive(active?.markPrice),cFresh=fresh(active?.chartAt)&&!!active?.candles?.length;
     const feedStatus=!supportedBinance(asset.symbol)||active?.status==='unsupported'?'unsupported':
@@ -80,29 +73,37 @@ export function createMarginDesk(host,{venueMark}) {
     return {symbol:asset.symbol,interval,chartInterval:interval,lang,mode:'live',key,source:'Binance',
       price:tFresh?active.price:null,markPrice:mFresh?active.markPrice:null,time:active?.chartAt||active?.lastAt||null,
       tradeTime:active?.lastAt,markTime:active?.markAt,chartStale:!cFresh,feedStatus,priceDigits:asset.digits,
-      bars:active?.candles||[],account,canTrade:!!snap,preview:order=>snap?preview(account,{...order,...snap,symbol:asset.symbol}):{error:'quote'},
+      bars:active?.candles||[],account,accountId,browserCode:accounts.browserCode,accounts:choices,canTrade:!!snap,preview:order=>snap?preview(account,{...order,...snap,symbol:asset.symbol}):{error:'quote'},
       canClose:id=>{const p=account.positions.find(p=>p.id===id);const q=p&&(p.key===key?activeFill():fill(p.key));return !!q&&q.time>=p.markedAt;},
-      message:storageOK?message:'storage'};
+      message:accounts.persistent?message:'storage'};
   }
-  function action(kind,arg){
-    if(asset?.region!=='crypto')return;
+  function action(kind,arg,id){
+    if(asset?.region!=='crypto'||id!==accounts.selected)return;
     const symbol=asset.symbol,stream=currentStream;
-    void transaction(()=>{
+    const original=kind==='close'?accounts.wallets.get(id).account.positions.find(p=>p.id===arg):null;
+    const report=value=>{if(accounts.selected===id)message=value;};
+    void transaction(id,wallet=>{
       if(asset.symbol!==symbol||currentStream!==stream)return false;
-      if(kind==='reset'){account=createAccount();message='reset';return true;}
+      const {account}=wallet;
+      if(kind==='reset'){wallet.account=createAccount();report('reset');return true;}
       if(kind==='open'){
         const q=activeFill();
-        if(!q){message='unavailable';return false;}
+        if(!q){report('unavailable');return false;}
         const r=open(account,{...arg,...q,symbol});
-        message=r.error==='funds'?'insufficient':r.error?'invalid':'opened';return !r.error;
+        report(r.error==='funds'?'insufficient':r.error?'invalid':'opened');return !r.error;
       }
       const p=account.positions.find(p=>p.id===arg),q=p&&(p.key===keyOf(symbol)?activeFill():fill(p.key));
-      if(!p||!q){message='unavailable';return false;}
+      if(!p||!q||p.openedAt!==original?.openedAt||p.key!==original.key){report('unavailable');return false;}
       const r=close(account,arg,q);
-      message=r.error?'unavailable':r.position.reason==='liquidation'?'liquidated':'closed';return !r.error;
+      report(r.error?'unavailable':r.position.reason==='liquidation'?'liquidated':'closed');return !r.error;
     });
   }
-  const ticket=createMarginTicket(host,{onReset:()=>action('reset'),onOpen:o=>action('open',o),onClose:id=>action('close',id),
+  const ticket=createMarginTicket(host,{
+    onReset:id=>action('reset',null,id),onOpen:(o,id)=>action('open',o,id),onClose:(position,id)=>action('close',position,id),
+    onSelectAccount:selectAccount,onCreateAccount:async name=>{
+      const id=await accounts.create(name);
+      if(!disposed)selectAccount(id);
+    },
     onInterval:v=>{if(intervals.includes(v)&&interval!==v){interval=v;message='';try{localStorage.setItem(intervalKey,v);}catch{}
       reconcile();paint();}}});
 
@@ -133,7 +134,8 @@ export function createMarginDesk(host,{venueMark}) {
         receive(keyOf(selected),s);schedule();
       });
     }
-    const positions=new Set(account.positions.map(p=>p.key));
+    const positions=new Set();
+    for(const {account} of accounts.wallets.values())for(const p of account.positions)positions.add(p.key);
     const wanted=new Set([...positions].filter(k=>k.endsWith('/'+venue)&&k!==keyOf(selected)));
     for(const [k,stop] of otherStreams)if(!wanted.has(k)){stop();otherStreams.delete(k);}
     for(const k of wanted)if(!otherStreams.has(k)){
@@ -145,8 +147,9 @@ export function createMarginDesk(host,{venueMark}) {
     if(available())for(const k of positions)if(!k.endsWith('/'+venue))void watchLegacy(k);
   }
   function heartbeat(){if(available()){reconcile();schedule();}}
+  void accounts.ready.then(schedule);
   const timer=setInterval(heartbeat,1000);
-  const sync=e=>{if(e.key===null||e.key===storageKey){read();reconcile();schedule();}};
+  const sync=e=>{if(e.storageArea===localStorage&&accounts.sync(e.key)){reconcile();schedule();}};
   window.addEventListener('storage',sync);
   window.addEventListener('online',heartbeat);window.addEventListener('offline',paint);
   document.addEventListener('visibilitychange',heartbeat);

@@ -1,5 +1,5 @@
 import {RULES, risk, stats} from './margin-engine.js';
-import {label} from './margin-labels.js?v=20261204-live';
+import {label} from './margin-labels.js?v=20261205-accounts';
 
 const locales = {zh:'zh-CN',en:'en-GB',ja:'ja-JP',ru:'ru-RU',ko:'ko-KR'};
 const text = (node,value) => {const s=String(value); if(node.textContent!==s) node.textContent=s;};
@@ -21,12 +21,17 @@ export function createMarginTicket(host,handlers) {
   host.classList.add('mt-terminal');
   host.innerHTML = '<header class="mt-header"><div class="mt-heading"><span class="mt-heading-icon">'+titleIcon+'</span><div><p class="mt-kicker">USDT PERPETUALS</p><h2>'+ann('title')+'</h2></div></div>'+
     '<div id="mt-feed" role="status"><i aria-hidden="true"></i><b>Binance USDⓈ-M</b><span id="mt-feed-label"></span></div></header>'+
+    '<div class="mt-accounts"><div class="mt-account-picker"><label for="mt-account-select">'+ann('currentAccount')+'</label>'+
+      '<select id="mt-account-select"></select><button type="button" id="mt-account-add" aria-controls="mt-account-form" aria-expanded="false">'+ann('newAccount')+'</button></div>'+
+      '<form id="mt-account-form" hidden><label for="mt-account-name">'+ann('accountName')+'</label><input type="text" dir="auto" id="mt-account-name" maxlength="32" autocomplete="off">'+
+      '<button type="submit" id="mt-account-create">'+ann('create')+'</button><button type="button" id="mt-account-cancel">'+ann('cancel')+'</button></form>'+
+      '<p class="mt-account-hint">'+ann('accountHint')+'</p></div>'+
     '<dl class="mt-account">'+part('equity','equity')+part('cash','cash')+part('realized','realized')+part('fees','fees')+'</dl>'+
     '<div class="mt-workspace"><section class="mt-market"><div class="mt-symbol-row"><div><strong id="mt-symbol"></strong><span class="mt-contract">'+ann('sub')+'</span></div><div class="mt-intervals" role="group" data-mt-aria="intervals">'+intervals.map(v=>'<button type="button" data-mt-interval="'+v+'">'+v+'</button>').join('')+'</div></div>'+
       '<div class="mt-quote-row"><div><span>'+ann('latest')+'</span><strong id="mt-price">—</strong></div><div><span>'+ann('mark')+'</span><b id="mt-mark">—</b></div></div>'+
       '<div id="mt-chart" role="img"></div><div class="mt-chart-foot"><span><i></i><span id="mt-chart-type"></span></span><time id="mt-time"></time></div>'+
       '<div class="mt-fill-info"><b>'+ann('feedRules')+'</b><p id="mt-hint"></p></div></section>'+
-      '<form class="mt-order" novalidate><div class="mt-order-head"><h3>'+ann('order')+'</h3><span>'+ann('market')+'</span><span>'+ann('isolated')+'</span></div>'+
+      '<form class="mt-order" novalidate><div class="mt-order-head"><h3>'+ann('order')+' <small id="mt-order-account" dir="auto"></small></h3><span>'+ann('market')+'</span><span>'+ann('isolated')+'</span></div>'+
       '<div class="mt-side" role="group" data-mt-aria="direction"><button type="button" data-side="long">'+ann('long')+'</button><button type="button" data-side="short">'+ann('short')+'</button></div>'+
       '<div class="mt-leverage-line"><label for="mt-leverage">'+ann('leverage')+'</label><span class="mt-lv-pill"><input id="mt-lv-number" type="number" min="1" max="125" step="1" value="10" data-mt-aria="leverage"><b>×</b></span></div>'+
       '<input id="mt-leverage" type="range" min="1" max="125" step="1" value="10"><div class="mt-lv-stops">'+[1,25,50,75,100,125].map(v=>'<button type="button" data-lv="'+v+'">'+v+'×</button>').join('')+'</div>'+
@@ -43,7 +48,9 @@ export function createMarginTicket(host,handlers) {
   const tagged=$$('[data-mt-label]'), aria=$$('[data-mt-aria]'), intervalButtons=$$('[data-mt-interval]'), sides=$$('[data-side]');
   const leverages=$$('[data-lv]'), slider=by('leverage'), levNumber=by('lv-number'), amount=by('margin');
   const tabNodes=$$('[data-tab]'),pg=$('.mt-pages');
+  const accountSelect=by('account-select'), accountForm=by('account-form'), accountName=by('account-name');
   let m, lang, locale='zh-CN', side='long', lev=10, tab='positions', page=0, lastRows='', chartSig='', lastMessage;
+  let optionsSig='';
   let nfCache=new Map(), df, candleClock;
   const t=(k,p)=>label(lang,k,p);
   function fmt(v,d=2,fixed=false) {
@@ -66,11 +73,31 @@ export function createMarginTicket(host,handlers) {
   const order=()=>({side,leverage:lev,margin:amountValue()});
   function translated() {
     tagged.forEach(n=>text(n,t(n.dataset.mtLabel)));aria.forEach(n=>n.setAttribute('aria-label',t(n.dataset.mtAria)));
+    accountName.placeholder=t('autoName');
     df=new Intl.DateTimeFormat(locale,{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
     candleClock=new Intl.DateTimeFormat(locale,{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     nfCache=new Map();
     set('cost-rule',t('costRule',{fee:per(RULES.fee),slip:per(RULES.slippage)}));
     set('risk-rule',t('riskRule',{mmr:per(RULES.maintenance)}));set('account-rule',t('sandbox'));
+  }
+  function paintAccounts() {
+    const signature=JSON.stringify([lang,m.browserCode,m.accounts]);
+    if(optionsSig!==signature) {
+      const choices=m.accounts.map(({id,name})=>{
+        const fallback=id==='1'&&m.browserCode?t('browserAccount',{code:m.browserCode}):t('numberedAccount',{n:id});
+        return {id,name:name||fallback};
+      });
+      const seen=new Set(),duplicates=new Set();
+      for(const {name} of choices){if(seen.has(name))duplicates.add(name);seen.add(name);}
+      accountSelect.replaceChildren(...choices.map(({id,name})=>new Option(duplicates.has(name)?name+' · #'+id:name,id)));
+      optionsSig=signature;
+    }
+    if(accountSelect.value!==m.accountId)accountSelect.value=m.accountId;
+    set('order-account',accountSelect.selectedOptions[0]?.textContent||'');
+  }
+  function showAccountForm(show) {
+    accountForm.hidden=!show;fields['account-add'].setAttribute('aria-expanded',String(show));
+    if(show)accountName.focus();else fields['account-add'].focus();
   }
   function paintOrder() {
     if(!m)return;
@@ -105,7 +132,7 @@ export function createMarginTicket(host,handlers) {
     const el=fields.chart, all=Array.isArray(m.bars)?m.bars:[],w=Math.max(215,Math.round(el.clientWidth||510)),h=Math.min(260,Math.max(122,Math.round(el.clientHeight||155)));
     const bars=all.slice(-Math.min(42,Math.max(17,Math.floor((w-65)/7)))).filter(b=>b&&[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0));
     const linePos=m.account.positions.find(p=>p.key===m.key);
-    const sig=[lang,w,h,m.key,m.chartInterval,m.priceDigits,...bars.flatMap(b=>[b.time,b.open,b.low,b.high,b.close]),linePos?.liquidation].join('/');
+    const sig=[lang,w,h,m.accountId,m.key,m.chartInterval,m.priceDigits,...bars.flatMap(b=>[b.time,b.open,b.low,b.high,b.close]),linePos?.liquidation].join('/');
     if(chartSig===sig)return;
     chartSig=sig;
     const caption='Binance · '+t('chartLive');
@@ -164,6 +191,7 @@ export function createMarginTicket(host,handlers) {
   function paint() {
     if(!m)return;
     if(lang!==m.lang){lang=m.lang||'zh';locale=locales[lang]||locales.zh;translated();}
+    paintAccounts();
     const summary=stats(m.account),state=Object.hasOwn(feeds,m.feedStatus)?m.feedStatus:'connecting';
     intervalButtons.forEach(n=>{n.setAttribute('aria-pressed',String(n.dataset.mtInterval===m.chartInterval));n.disabled=state==='unsupported';});
     set('equity',usd(summary.equity));set('cash',usd(summary.cash));set('realized',sign(summary.realized));set('fees',usd(summary.fees));
@@ -185,6 +213,8 @@ export function createMarginTicket(host,handlers) {
   }
   host.addEventListener('click',e=>{
     const n=e.target.closest('button');if(!n||!host.contains(n)||n.disabled||!m)return;
+    if(n===fields['account-add'])showAccountForm(accountForm.hidden);
+    if(n===fields['account-cancel'])showAccountForm(false);
     if(n.dataset.mtInterval&&n.dataset.mtInterval!==m.chartInterval)handlers.onInterval(n.dataset.mtInterval);
     if(n.dataset.side) {side=n.dataset.side;paintOrder();}
     if(n.dataset.size){const max=m.account.cash/(1+lev*RULES.fee);
@@ -192,13 +222,26 @@ export function createMarginTicket(host,handlers) {
     if(n.dataset.lv){lev=Number(n.dataset.lv);levNumber.value=String(lev);paintOrder();}
     if(n.dataset.tab){tab=n.dataset.tab;page=0;paintLedger();}
     if(n.dataset.page){page+=Number(n.dataset.page);paintLedger();}
-    if(n.hasAttribute('data-close')){const p=m.account.positions.find(p=>String(p.id)===n.dataset.close);if(p&&m.canClose(p.id))handlers.onClose(p.id);}
-    if(n===fields.reset&&window.confirm(t('confirm'))){tab='positions';page=0;handlers.onReset();}
+    if(n.hasAttribute('data-close')){const p=m.account.positions.find(p=>String(p.id)===n.dataset.close);if(p&&m.canClose(p.id))handlers.onClose(p.id,m.accountId);}
+    if(n===fields.reset){
+      const id=m.accountId,name=accountSelect.selectedOptions[0].textContent;
+      if(window.confirm(t('confirm',{name}))){tab='positions';page=0;handlers.onReset(id);}
+    }
   });
+  accountSelect.addEventListener('change',()=>handlers.onSelectAccount(accountSelect.value));
+  accountForm.addEventListener('submit',e=>{
+    e.preventDefault();if(accountForm.hidden||!m)return;
+    const name=accountName.value.trim();
+    showAccountForm(false);accountName.value='';handlers.onCreateAccount(name);accountSelect.focus();
+  });
+  accountForm.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();showAccountForm(false);}});
   slider.addEventListener('input',()=>{lev=slider.valueAsNumber;levNumber.value=String(lev);paintOrder();});
   levNumber.addEventListener('input',()=>{lev=levNumber.valueAsNumber;paintOrder();});
   amount.addEventListener('input',paintOrder);
-  $('.mt-order').addEventListener('submit',e=>{e.preventDefault();if(m&&!fields.open.disabled)handlers.onOpen(order());});
+  $('.mt-order').addEventListener('submit',e=>{e.preventDefault();if(m&&!fields.open.disabled)handlers.onOpen(order(),m.accountId);});
   const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(candleChart):null;ro?.observe(fields.chart);
-  return {update(model){m=model;paint();},destroy(){ro?.disconnect();}};
+  return {update(model){
+    if(m?.accountId!==model.accountId){tab='positions';page=0;lastRows='';lastMessage=undefined;}
+    m=model;paint();
+  },destroy(){ro?.disconnect();}};
 }

@@ -31,6 +31,17 @@
 .mt-intervals button{padding:4px 8px;min-height:27px;font:570 .8rem var(--number);color:var(--muted)}
 .mt-intervals button[aria-pressed=true]{color:var(--mt-gold);background:var(--selected)}
 #mt-chart[data-stale=true]{opacity:.68}
+.mt-accounts{padding:12px clamp(13px,1.7vw,25px);border-bottom:1px solid var(--line)}
+.mt-account-picker,#mt-account-form{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
+.mt-accounts label{font-size:.84rem;font-weight:600;color:var(--soft)}
+#mt-account-select,#mt-account-name{min-width:0;max-width:100%;min-height:34px;padding:5px 10px;border:1px solid var(--line-light);border-radius:4px;background:var(--control);color:var(--text);font-size:.88rem}
+#mt-account-select{width:clamp(9rem,24vw,17rem);font-weight:600;text-overflow:ellipsis}
+#mt-account-name{width:clamp(10rem,24vw,18rem)}
+.mt-accounts button{min-height:34px;padding:4px 11px;border:1px solid var(--line-light);font-size:.84rem;font-weight:600}
+.mt-accounts button:hover{border-color:var(--chart-accent)}
+.mt-accounts #mt-account-add,.mt-accounts #mt-account-create{color:var(--mt-gold);background:var(--selected)}
+#mt-account-form{padding-top:8px}
+.mt-terminal .mt-account-hint{margin-top:6px;font-size:.8rem;line-height:1.5;color:var(--muted)}
 .mt-account{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:15px 0;border-bottom:1px solid var(--line);background:var(--mt-low)}
 .mt-account>div{padding:0 clamp(13px,1.7vw,25px);min-width:0}.mt-account>div+div{border-inline-start:1px solid var(--line)}
 .mt-account dt,.mt-quote-row>div>span,.mt-money-label,.mt-leverage-line>label,.mt-preview dt,.mt-pos-data dt{font-size:.83rem;color:var(--muted);line-height:1.5}
@@ -66,6 +77,8 @@
 .mt-order{border-inline-start:1px solid var(--line);--mt-side:var(--mt-up);--mt-action:var(--mt-up-btn)}
 .mt-order[data-side=short]{--mt-side:var(--mt-down);--mt-action:var(--mt-down-btn)}
 .mt-order-head{gap:5px;flex-wrap:wrap}.mt-order-head h3{margin-inline-end:auto;font-size:1.01rem}
+.mt-order-head h3{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#mt-order-account{color:var(--muted);font-size:.79rem;font-weight:500}
 .mt-side,.mt-sizes,.mt-lv-stops{display:flex;gap:4px}
 .mt-side{margin:11px 0 13px;padding:3px;background:var(--mt-low);border:1px solid var(--line);border-radius:5px}
 .mt-side button{width:50%;min-height:31px;font-weight:650;font-size:.89rem}
@@ -128,6 +141,10 @@
 }
 @media(max-width:650px){
   .mt-terminal .mt-header{padding:13px;gap:9px}
+  .mt-accounts :is(button,input,select){min-height:38px}
+  #mt-account-select{width:auto;flex:1}
+  #mt-account-form label{flex-basis:100%}
+  #mt-account-name{width:5rem;flex:1}
   .mt-account{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:8px;padding-block:11px}.mt-account>div:nth-child(3){border-inline-start:none}
   .mt-workspace{display:flex;flex-direction:column}.mt-order,.mt-market,.mt-ledger,.mt-rules{padding-inline:13px}
   .mt-order{border-inline-start:0;border-top:1px solid var(--line)}.mt-market{padding-block:13px}
