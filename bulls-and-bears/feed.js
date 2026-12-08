@@ -1,3 +1,4 @@
+import {marketFetch} from './binance-rest.js';
 import {perpetualSources,bitgetPath} from './perpetuals.js?v=20261122-market-v3';
 // Public trade-price candles for USDT-settled perpetual contracts. Bar timestamps and quote timestamps are Unix milliseconds.
 const INTERVAL = 15 * 60_000;
@@ -38,7 +39,7 @@ async function fetchJSON(url, signal, timeout = 5_000) {
   else signal.addEventListener('abort', abort, { once: true });
   const timeoutId = setTimeout(abort, timeout);
   try {
-    const response = await fetch(url, { signal: ac.signal, cache: 'no-store', credentials: 'omit' });
+    const response = await marketFetch(url, { signal: ac.signal, cache: 'no-store', credentials: 'omit' });
     if (!response.ok) throw new Error('行情接口暂不可用');
     return await response.json();
   } finally {
@@ -110,7 +111,7 @@ async function readMarket(feed, full, instrument, signal) {
   return { ...instrument, candles, asOf, source: feed.source, sourceId: feed.sourceId };
 }
 
-function readSnapshot(data, instrument) {
+export function readSnapshot(data, instrument) {
   if (!data || data.symbol !== instrument.symbol || data.interval !== instrument.interval || data.market !== instrument.market ||
       !perpetualSources[instrument.symbol]?.includes(data.sourceId) || !feeds.some(f => f.source === data.source && f.sourceId === data.sourceId) ||
       !Number.isSafeInteger(data.asOf) || data.asOf > Date.now() + 5000) return null;

@@ -1,7 +1,7 @@
 import {createAccount, preview, open, close, tick} from './margin-engine.js?v=20261204';
 import {createMarginAccounts} from './margin-accounts.js?v=20261205-accounts';
-import {createMarginTicket} from './margin-ticket.js?v=20261205-accounts';
-import {listenBinance,supportedBinance} from './binance-subscriptions.js?v=20261204-live';
+import {createMarginTicket} from './margin-ticket.js?v=20261208-history';
+import {listenBinance,supportedBinance} from './binance-subscriptions.js?v=20261208-history';
 import {perpetualSources} from './perpetuals.js?v=20261122-market-v3';
 
 const intervalKey='bb-margin/live-interval', venue='binance-usdm';
@@ -73,7 +73,7 @@ export function createMarginDesk(host,{venueMark}) {
     return {symbol:asset.symbol,interval,chartInterval:interval,lang,mode:'live',key,source:'Binance',
       price:tFresh?active.price:null,markPrice:mFresh?active.markPrice:null,time:active?.chartAt||active?.lastAt||null,
       tradeTime:active?.lastAt,markTime:active?.markAt,chartStale:!cFresh,feedStatus,priceDigits:asset.digits,
-      bars:active?.candles||[],account,accountId,browserCode:accounts.browserCode,accounts:choices,canTrade:!!snap,preview:order=>snap?preview(account,{...order,...snap,symbol:asset.symbol}):{error:'quote'},
+      bars:active?.candles||[],archiveBars:active?.archiveCandles||[],account,accountId,browserCode:accounts.browserCode,accounts:choices,canTrade:!!snap,preview:order=>snap?preview(account,{...order,...snap,symbol:asset.symbol}):{error:'quote'},
       canClose:id=>{const p=account.positions.find(p=>p.id===id);const q=p&&(p.key===key?activeFill():fill(p.key));return !!q&&q.time>=p.markedAt;},
       message:accounts.persistent?message:'storage'};
   }

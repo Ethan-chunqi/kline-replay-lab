@@ -1,5 +1,5 @@
 import {RULES, risk, stats} from './margin-engine.js';
-import {label} from './margin-labels.js?v=20261205-accounts';
+import {label} from './margin-labels.js?v=20261208-history';
 
 const locales = {zh:'zh-CN',en:'en-GB',ja:'ja-JP',ru:'ru-RU',ko:'ko-KR'};
 const text = (node,value) => {const s=String(value); if(node.textContent!==s) node.textContent=s;};
@@ -10,7 +10,8 @@ const part = (key,id) => '<div><dt>'+ann(key)+'</dt><dd id="mt-'+id+'">—</dd><
 const titleIcon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 18V6m0 12h16M8 14l3-5 4 3 5-7"/></svg>';
 const emptyIcon = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 4h12l5 5v19H8zM19 4v6h6M12 15h9m-9 5h6"/></svg>';
 const pageSize=5;
-const intervals=['1m','5m','15m','1h'];
+const intervalMs={'1m':60000,'5m':300000,'15m':900000,'1h':3600000};
+const intervals=Object.keys(intervalMs);
 const feeds={
   live:['feedLive','quoteNote'],connecting:['feedConnecting','connectingHint'],
   stale:['feedStale','staleHint'],offline:['feedOffline','offlineHint'],
@@ -51,7 +52,7 @@ export function createMarginTicket(host,handlers) {
   const accountSelect=by('account-select'), accountForm=by('account-form'), accountName=by('account-name');
   let m, lang, locale='zh-CN', side='long', lev=10, tab='positions', page=0, lastRows='', chartSig='', lastMessage;
   let optionsSig='';
-  let nfCache=new Map(), df, candleClock;
+  let nfCache=new Map(), df, candleClock, candleDate;
   const t=(k,p)=>label(lang,k,p);
   function fmt(v,d=2,fixed=false) {
     if(!Number.isFinite(v))return '—';
@@ -75,6 +76,7 @@ export function createMarginTicket(host,handlers) {
     tagged.forEach(n=>text(n,t(n.dataset.mtLabel)));aria.forEach(n=>n.setAttribute('aria-label',t(n.dataset.mtAria)));
     accountName.placeholder=t('autoName');
     df=new Intl.DateTimeFormat(locale,{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    candleDate=new Intl.DateTimeFormat(locale,{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     candleClock=new Intl.DateTimeFormat(locale,{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     nfCache=new Map();
     set('cost-rule',t('costRule',{fee:per(RULES.fee),slip:per(RULES.slippage)}));
@@ -129,33 +131,50 @@ export function createMarginTicket(host,handlers) {
   }
   function candleChart() {
     if(!m)return;
-    const el=fields.chart, all=Array.isArray(m.bars)?m.bars:[],w=Math.max(215,Math.round(el.clientWidth||510)),h=Math.min(260,Math.max(122,Math.round(el.clientHeight||155)));
-    const bars=all.slice(-Math.min(42,Math.max(17,Math.floor((w-65)/7)))).filter(b=>b&&[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0));
+    const el=fields.chart,w=Math.max(215,Math.round(el.clientWidth||510)),h=Math.min(260,Math.max(122,Math.round(el.clientHeight||155)));
+    const count=Math.min(42,Math.max(17,Math.floor((w-65)/7))),width=intervalMs[m.chartInterval];
+    const live=m.bars.slice(-count);
+    const archive=live.length<count ? m.archiveBars.filter(b=>!live.length || b.time<live[0].time).slice(live.length-count) : [];
+    const bars=archive.concat(live);
+    const archivedEnd=archive.length?archive.at(-1).time+width-1:null;
+    const gap=archive.length>0 && live.length>0 && live[0].time>archivedEnd+1;
+    const stale=Boolean(m.chartStale)||['offline','stale'].includes(m.feedStatus);
+    const kind=archive.length&&!live.length?'archiveChart':gap?'chartGap':stale&&bars.length?'staleChart':'chartLive';
+    const caption=['Binance',m.chartInterval,t(kind)].join(' · ');
+    const asOf=live.length?m.time:archivedEnd;
+    set('chart-type',caption);
+    fields.chart.dataset.stale=String(stale || !live.length);
+    set('time',t(archivedEnd && !live.length?'archiveThrough':'updated')+' '+time(asOf));
+    if(asOf)fields.time.dateTime=new Date(asOf).toISOString();else fields.time.removeAttribute('datetime');
+    el.setAttribute('aria-label',caption+' · '+(m.symbol||''));
     const linePos=m.account.positions.find(p=>p.key===m.key);
-    const sig=[lang,w,h,m.accountId,m.key,m.chartInterval,m.priceDigits,...bars.flatMap(b=>[b.time,b.open,b.low,b.high,b.close]),linePos?.liquidation].join('/');
+    const sig=[lang,w,h,m.accountId,m.key,m.chartInterval,m.priceDigits,gap,archive.length,...bars.flatMap(b=>[b.time,b.open,b.low,b.high,b.close]),linePos?.liquidation].join('/');
     if(chartSig===sig)return;
     chartSig=sig;
-    const caption='Binance · '+t('chartLive');
-    el.setAttribute('aria-label',caption+' · '+(m.symbol||''));
     if(!bars.length){el.innerHTML='<span>'+esc(t('chartUnavailable'))+'</span>';return;}
     const padTop=11,padBot=23,right=Math.min(84,Math.max(56,w*.14)),cx=w-right-5;
     let hi=Math.max(...bars.map(b=>b.high)),lo=Math.min(...bars.map(b=>b.low));
     const margin=Math.max((hi-lo)*.13,hi*.00013);hi+=margin;lo-=margin;
     const y=v=>padTop+(h-padTop-padBot)*(hi-v)/(hi-lo),r=v=>Number(v.toFixed(2)),last=bars.at(-1);
-    const dx=cx/bars.length, bw=Math.max(1.4,Math.min(20,dx*.57));
+    const dx=cx/(bars.length+(gap?1:0)), bw=Math.max(1.4,Math.min(20,dx*.57));
+    const center=i=>dx*(i+.5+(gap&&i>=archive.length?1:0));
     const markup=['<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="xMinYMid meet" aria-hidden="true">'];
     for(let n=0;n<4;n++) {
       const p=hi-(hi-lo)*n/3,py=r(y(p));markup.push('<path class="mt-grid-line" d="M0 '+py+'H'+cx+'"/>');
       if(Math.abs(y(last.close)-py)>12)markup.push('<text class="mt-axis" x="'+(w-2)+'" y="'+(py+4)+'">'+esc(price(p))+'</text>');
     }
+    if(gap){
+      const split=r(dx*(archive.length+.5));
+      markup.push('<path class="mt-gap" d="M'+split+' '+padTop+'V'+(h-padBot)+'"><title>'+esc(time(archivedEnd)+' → '+time(live[0].time))+'</title></path>');
+    }
     // Use the same exchange display timezone as the crypto market overview.
     const ticks=w>=500?[0,Math.round((bars.length-1)/2),bars.length-1]:[0,bars.length-1];
     [...new Set(ticks)].forEach((index,i)=>{const stamp=bars[index].time;if(!Number.isFinite(stamp)||stamp<=0)return;
-      const x=i===0?1:index===bars.length-1?cx:r(dx*(index+.5));
-      markup.push('<text class="mt-time-axis" text-anchor="'+(i===0?'start':index===bars.length-1?'end':'middle')+'" x="'+x+'" y="'+(h-3)+'">'+esc(candleClock.format(stamp))+'</text>');});
+      const x=i===0?1:index===bars.length-1?cx:r(center(index));
+      markup.push('<text class="mt-time-axis" text-anchor="'+(i===0?'start':index===bars.length-1?'end':'middle')+'" x="'+x+'" y="'+(h-3)+'">'+esc((gap || last.time-bars[0].time>=86400000?candleDate:candleClock).format(stamp))+'</text>');});
     const closeY=r(y(last.close)),tagY=Math.max(11,Math.min(h-11,closeY));
-    markup.push('<path class="mt-last-line" d="M0 '+closeY+'H'+(w-2)+'"/>');
-    bars.forEach((b,i)=>{const x=r(dx*(i+.5)),top=r(Math.min(y(b.open),y(b.close))),body=r(Math.max(1.5,Math.abs(y(b.open)-y(b.close))));
+    markup.push('<path class="mt-last-line" d="M'+(gap?r(dx*(archive.length+1)):0)+' '+closeY+'H'+(w-2)+'"/>');
+    bars.forEach((b,i)=>{const x=r(center(i)),top=r(Math.min(y(b.open),y(b.close))),body=r(Math.max(1.5,Math.abs(y(b.open)-y(b.close))));
       markup.push('<g class="'+(b.close>=b.open?'mt-up':'mt-down')+'"><path d="M'+x+' '+r(y(b.high))+'V'+r(y(b.low))+'"/><rect x="'+r(x-bw/2)+'" y="'+top+'" width="'+r(bw)+'" height="'+body+'"/></g>');});
     if(linePos&&linePos.liquidation>=lo&&linePos.liquidation<=hi) {
       const ly=r(y(linePos.liquidation));markup.push('<path class="mt-liq-line" d="M0 '+ly+'H'+cx+'"/><text class="mt-liq-label" x="2" y="'+Math.max(11,ly-3)+'">'+esc(t('trigger'))+'</text>');
@@ -198,11 +217,6 @@ export function createMarginTicket(host,handlers) {
     fields.realized.dataset.tone=tone(summary.realized);
     fields.feed.dataset.state=state;set('feed-label',t(feeds[state][0]));
     set('symbol',m.symbol||'—');set('price',price(['live','markWait'].includes(state)?m.price:null));set('mark',price(state==='live'?m.markPrice:null));
-    set('time',t('updated')+' '+time(m.time));
-    if(Number.isFinite(m.time)&&m.time>0)fields.time.dateTime=new Date(m.time).toISOString();else fields.time.removeAttribute('datetime');
-    const stale=Boolean(m.chartStale)||['offline','stale'].includes(state);
-    fields.chart.dataset.stale=String(stale);
-    set('chart-type',['Binance',m.chartInterval,t(stale&&m.bars?.length?'staleChart':'chartLive')].filter(Boolean).join(' · '));
     set('hint',t('quoteNote'));
     const msg=m.message||'',key=({opened:'openedMsg',closed:'closedMsg',liquidated:'liquidatedMsg',reset:'resetMsg'})[msg]||msg;
     set('status',key?t(key):'');fields.status.hidden=!key;fields.status.dataset.alert=String(['liquidated','unavailable','insufficient','storage','invalid'].includes(msg));

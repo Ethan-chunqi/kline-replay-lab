@@ -1,4 +1,4 @@
-import {loadPeriodVolume} from './period-volume.js?v=20261122-share';
+import {loadPeriodVolume} from './period-volume.js?v=20261208-history';
 
 const locales={zh:'zh-CN',en:'en-GB',ja:'ja-JP',ru:'ru-RU',ko:'ko-KR'};
 const formats=new Map();

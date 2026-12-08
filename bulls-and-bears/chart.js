@@ -3,7 +3,7 @@ import {koreanHours} from './equities/korea-session.js?v=20261122-market-v3';
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineStyle, TickMarkType, createChart,
 } from './vendor/lightweight-charts-5.3.0.mjs';
-import { intervalMs, rememberCryptoLevel } from './crypto-intervals.js?v=20261122-share';
+import { intervalMs, rememberCryptoLevel } from './crypto-intervals.js?v=20261208-history';
 
 const hour = intervalMs['1h'];
 const decimals = { BTCUSDT: 2, BNBUSDT: 2, HYPEUSDT: 4, SOLUSDT: 3, ZECUSDT: 2, OKBUSDT:2, BGBUSDT:4 };

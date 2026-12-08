@@ -1,3 +1,5 @@
+import {binanceArchiveRange} from './binance-archive.js';
+import {marketFetch} from './binance-rest.js';
 import {perpetualSources,bitgetKlines,bitgetPath} from './perpetuals.js?v=20261122-market-v3';
 import {createSolCycle} from './sol-cycle.js?v=20261122-market-v3';
 
@@ -16,7 +18,7 @@ async function json(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
-    const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+    const response = await marketFetch(url, { signal: controller.signal, credentials: 'omit' });
     if (!response.ok) throw new Error('历史行情暂时无法读取');
     return await response.json();
   } finally {
@@ -63,17 +65,17 @@ async function requestBars(contract, width, start, end, asOf) {
   const { sourceId: id, symbol } = contract;
   const until = Math.min(end - 1, asOf);
   const size = (end - start) / width;
+  const frame = ({[DAY]:'1d', [QUARTER]:'15m', [MIN]:'1m'})[width];
   if(id==='bitget-usdt') {
-    const interval=({[DAY]:'1d',[QUARTER]:'15m',[MIN]:'1m'})[width];
-    const raw=await bitgetKlines(symbol,interval,start,until,size,json);
+    const raw=await bitgetKlines(symbol,frame,start,until,size,json);
     return contiguous(raw.map(r=>({time:+r[0],width,high:+r[2],low:+r[3],close:+r[4]})),start,end,width);
   }
   const query = id === 'binance-usdm'
-    ? '/fapi/v1/klines?symbol=' + symbol + '&interval=' + ({ [DAY]: '1d', [QUARTER]: '15m', [MIN]: '1m' }[width]) +
+    ? '/fapi/v1/klines?symbol=' + symbol + '&interval=' + frame +
       '&startTime=' + start + '&endTime=' + until + '&limit=' + size
     : '/v5/market/kline?category=linear&symbol=' + symbol + '&interval=' + ({ [DAY]: 'D', [QUARTER]: '15', [MIN]: '1' }[width]) +
       '&start=' + start + '&end=' + until + '&limit=' + size;
-  return fromVenue(id, query, data => {
+  const response = fromVenue(id, query, data => {
     let rows = data;
     if (id === 'bybit-linear') {
       if (data.retCode !== 0 || data.result.symbol !== symbol || data.result.category !== 'linear') throw Error();
@@ -82,6 +84,12 @@ async function requestBars(contract, width, start, end, asOf) {
     const bars = rows.map(r => ({ time: +r[0], width, high: +r[2], low: +r[3], close: +r[4] }));
     return contiguous(bars, start, end, width);
   });
+  if (id !== 'binance-usdm' || end - 1 > asOf) return response;
+  try { return await response; }
+  catch {
+    const archived = await binanceArchiveRange(symbol, frame, start, end - 1);
+    return archived.map(b => ({ ...b, width }));
+  }
 }
 
 // A minute candle alone cannot establish whether its low came before or after

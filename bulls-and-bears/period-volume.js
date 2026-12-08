@@ -1,3 +1,5 @@
+import {binanceArchiveRange} from './binance-archive.js';
+import {marketFetch} from './binance-rest.js';
 // Exchange-traded base-asset volume. All intervals here are half-open in milliseconds.
 import {perpetualSources,bitgetPath} from './perpetuals.js?v=20261122-market-v3';
 
@@ -13,7 +15,7 @@ async function json(url,signal) {
   signal?.addEventListener('abort',abort,{once:true});
   const timeout=setTimeout(abort,4000);
   try {
-    const res=await fetch(url,{signal:controller.signal,credentials:'omit'});
+    const res=await marketFetch(url,{signal:controller.signal,credentials:'omit'});
     if(!res.ok)throw Error('Market data unavailable');
     return await res.json();
   } finally {
@@ -38,8 +40,16 @@ async function fetchBars(ctx,width,start,end) {
   let rows;
   if(sourceId==='binance-usdm') {
     const query=new URLSearchParams({symbol,interval:frame,startTime:start,endTime:end-1,limit});
-    rows=await json('https://fapi.binance.com/fapi/v1/klines?'+query,signal);
-    if(!Array.isArray(rows)||rows.some(row=>+row[6]!==+row[0]+width-1))throw Error('Invalid Binance candles');
+    try {
+      rows=await json('https://fapi.binance.com/fapi/v1/klines?'+query,signal);
+      if(!Array.isArray(rows)||rows.some(row=>+row[6]!==+row[0]+width-1))throw Error('Invalid Binance candles');
+    } catch (error) {
+      signal?.throwIfAborted();
+      if(end-1>ctx.asOf)throw error;
+      const archived=await binanceArchiveRange(symbol,frame,start,end-1);
+      signal?.throwIfAborted();
+      return archived;
+    }
   } else if(sourceId==='bybit-linear') {
     const query=new URLSearchParams({category:'linear',symbol,interval:width===DAY?'D':String(width/MINUTE),start,end:end-1,limit});
     const raw=await json('https://api.bybit.com/v5/market/kline?'+query,signal);

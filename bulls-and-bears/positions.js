@@ -1,3 +1,4 @@
+import {marketFetch} from './binance-rest.js';
 import {perpetualSources,bitgetPath,venueNames} from './perpetuals.js?v=20261122-market-v3';
 import {quotePerDollar,fxAsOf} from './equivalents/rates.js?v=20261122-market-v3';
 import { createEquivalent } from './equivalents/view.js?v=20261122-editorial-2';
@@ -128,7 +129,7 @@ export async function venueMark(symbol,sourceId,signal) {
   for (const url of urls) {
     signal.throwIfAborted();
     try {
-      const res = await fetch(url,{ signal, cache:'no-store', credentials:'omit' });
+      const res = await marketFetch(url,{ signal, cache:'no-store', credentials:'omit' });
       if (!res.ok) continue;
       const raw = await res.json();
       let row;

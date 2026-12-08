@@ -1,22 +1,22 @@
 import {equityLogos} from './equities/logos.js?v=20261122-market-v3';
 import {reveal,quoteTick} from './motion.js?v=20261122-market-v3';
-import {createMarginDesk} from './margin-desk.js?v=20261205-accounts';
-import {watchBinanceOverview,supportedBinance} from './binance-subscriptions.js?v=20261204-live';
+import {createMarginDesk} from './margin-desk.js?v=20261208-history';
+import {watchBinanceOverview,supportedBinance} from './binance-subscriptions.js?v=20261208-history';
 import {createPaperTrading} from './paper-trading.js?v=20261122-share';
-import {startFeed} from './feed.js?v=20261122-market-v3';
-import {createCycleTracker} from './cycle.js?v=20261122-share';
-import {createChartView,findLevelIndex} from './chart.js?v=20261122-minute-footer';
+import {startFeed} from './feed.js?v=20261208-history';
+import {createCycleTracker} from './cycle.js?v=20261208-history';
+import {createChartView,findLevelIndex} from './chart.js?v=20261208-history';
 import {movesForInterval} from './chart-moves.js?v=20261122-editorial';
 import {createShareDialog} from './share-dialog.js?v=20261122-pnl-readable';
 import {createRocketDialog} from './rocket-dialog.js?v=20261122-editorial';
-import {positionShareBars} from './share-bars.js?v=20261122-pinned-frames';
-import {createMoveVolumes,describeMoves,marketTime,marketStamp} from './move-context.js?v=20261122-pnl-readable';
-import {getCryptoBars,loadCryptoYear,shareCycleBars,currentCryptoDay} from './crypto-intervals.js?v=20261122-share';
+import {positionShareBars} from './share-bars.js?v=20261208-history';
+import {createMoveVolumes,describeMoves,marketTime,marketStamp} from './move-context.js?v=20261208-history';
+import {getCryptoBars,loadCryptoYear,shareCycleBars,currentCryptoDay} from './crypto-intervals.js?v=20261208-history';
 import {loadFutureYear} from './futures/year.js?v=20261122-market-v3';
 import {equityCatalog, startEquityFeed, loadEquityWindow, loadAiCaps} from './equities/feed.js?v=20261122-frozen-equity';
-import {createPositions,venueMark} from './positions.js?v=20261204';
+import {createPositions,venueMark} from './positions.js?v=20261208-history';
 import {futureCatalog,startIndexFutureFeed,loadFutureWindow} from './futures/feed.js?v=20261122-frozen-future';
-import {t, languages, localeFor, dateTime, clockTime, ageText, applyI18n} from './i18n.js?v=20261122-two-cards';
+import {t, languages, localeFor, dateTime, clockTime, ageText, applyI18n} from './i18n.js?v=20261208-history';
 import {percent} from './metrics.js?v=20261122-market-v3';
 
 window.EQUITY_DATA_URL = 'https://raw.githubusercontent.com/Ethan-chunqi/kline-replay-lab/market-data/quotes/';
@@ -424,11 +424,19 @@ function renderQuote() {
   $('paper-trading').hidden=isCrypto();
   if(!isCrypto())paperTrading.update(asset,data,lang);
   marginDesk.update(asset,data,lang);
-  const st=data.status,stock=!isCrypto();
+  const liveQuote=data.liveQuote;
+  const quotePrice=liveQuote?.price ?? data.price;
+  const quoteTime=liveQuote?.asOf ?? data.asOf;
+  const dayTicker=liveQuote?.dayTicker ?? data.dayTicker;
+  const ticker=dayTicker && Math.abs(Date.now()-dayTicker.asOf)<=16000 ? dayTicker : null;
+  const st=liveQuote?'live':data.status,stock=!isCrypto();
   const statusLabel=({loading:'statusLoading',live:stock?'证券行情':'statusLive',stale:'statusStale',offline:'statusOffline',snapshot:'stockSnapshot',delayed:'延迟行情',closed:'已收盘'})[st] || 'stockSnapshot';
   $('connection').dataset.status=st;write('status-label',translate(stock && st==='snapshot' ? (data.sessionLabel || 'stockSnapshot') : statusLabel));
   const notice=$('feed-notice');notice.hidden=true;
-  if(st==='offline' || st==='stale') {
+  if(liveQuote) {
+    notice.hidden=false;
+    notice.textContent=translate('historyCutoff',{time:dt(data.asOf,{seconds:true})});
+  } else if(st==='offline' || st==='stale') {
     notice.hidden=false;
     notice.textContent=st==='offline'?translate('noticeOffline'):translate('noticeStale',{source:translate(data.source),time:dt(data.asOf,{seconds:true})});
   }
@@ -440,24 +448,25 @@ function renderQuote() {
   evidence.hidden=!isFuture() || !/^(IM|IC|IF|IH)\d{4}$/.test(data.contract || '');
   if(!evidence.hidden) evidence.href='https://quote.eastmoney.com/qihuo/'+data.contract+'.html';
   if(stock && data.volumeUnit) write('volume-unit',data.volumeUnit === '成交量' ? '' : translate(data.volumeUnit));
-  const priceText=num(data.price),feedKey=asset.symbol+'/'+data.sourceId;
-  if(feedKey===previousFeed && Number.isFinite(previousPrice) && Number.isFinite(data.price) &&
-     priceText!==$('price').textContent && data.price!==previousPrice && ['live','delayed'].includes(st)) {
-    quoteTick($('price'),data.price>previousPrice);
+  const priceText=num(quotePrice),feedKey=asset.symbol+'/'+data.sourceId;
+  if(feedKey===previousFeed && Number.isFinite(previousPrice) && Number.isFinite(quotePrice) &&
+     priceText!==$('price').textContent && quotePrice!==previousPrice && ['live','delayed'].includes(st)) {
+    quoteTick($('price'),quotePrice>previousPrice);
   }
-  previousFeed=feedKey;previousPrice=data.price;
+  previousFeed=feedKey;previousPrice=quotePrice;
   write('price',priceText);day=isCrypto()?data.candles.slice(-96):(data.sessionCandles || []);
   if(isCrypto()&&day.length<96)day=[];
   const first=day[0],basis=isCrypto()?first?.open:isFuture()?(data.prevSettlement ?? data.prevClose):data.prevClose;
-  const delta=basis && data.price ? percent(data.price,basis) : NaN;
+  const delta=ticker?.changePercent ?? (!liveQuote && basis && data.price ? percent(data.price,basis) : NaN);
   write('change24',signedPercent(delta));$('change24').dataset.tone=delta>0?'positive':delta<0?'negative':'neutral';
-  $('change24').title=translate(isCrypto()?'changePeriodTip':isFuture()?'前结算价':'前收盘价')+(stock && basis?' '+num(basis):'');
-  const high=data.dayHigh || (day.length?Math.max(...day.map(b=>b.high)):null);
-  const low=data.dayLow || (day.length?Math.min(...day.map(b=>b.low)):null);
+  $('change24').title=translate(isCrypto()?(ticker?'rollingTickerTip':'changePeriodTip'):isFuture()?'前结算价':'前收盘价')+(stock && basis?' '+num(basis):'');
+  const high=ticker?.high ?? (data.dayHigh || (!liveQuote && day.length?Math.max(...day.map(b=>b.high)):null));
+  const low=ticker?.low ?? (data.dayLow || (!liveQuote && day.length?Math.min(...day.map(b=>b.low)):null));
   write('day-high',num(high));write('day-low',num(low));
-  write('trend-start',first?clock(first.time):'—');write('trend-end',data.asOf?clock(data.asOf):'—');
+  write('trend-start',first?clock(first.time):'—');
+  write('trend-end',data.asOf?(liveQuote?dt(data.asOf):clock(data.asOf)):'—');
   write('foot-source',data.source ? (isCrypto()?translate('sourceFutures',{source:data.source}):translate(data.source)+' · '+translate(isFuture()?'期货行情':'stockSnapshot')) : translate('waitingSource'));
-  write('updated',data.asOf?translate('updated',{time:dt(data.asOf,{seconds:isCrypto()})}):translate('waitingQuote'));
+  write('updated',quoteTime?translate('updated',{time:dt(quoteTime,{seconds:isCrypto()})}):translate('waitingQuote'));
   if(stock && data.asOf) $('updated').title=translate('证券报价有延迟，时间以行情源为准。');
   else $('updated').removeAttribute('title');
   scheduleSpark();

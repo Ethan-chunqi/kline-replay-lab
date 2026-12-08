@@ -1,6 +1,8 @@
 // Public Binance USDⓈ-M market data only. No API key, user stream or order endpoints.
-// /market/stream multiplexes kline and markPrice (1 s); REST independently repairs
-// missing history, last trades, or marks. No other source can populate this feed.
+import {latestBinanceArchive} from './binance-archive.js';
+import {marketFetch} from './binance-rest.js';
+
+const day = 86400000;
 const rest='https://fapi.binance.com',stream='wss://fstream.binance.com/market/stream?streams=';
 const widths={'1m':60000,'5m':300000,'15m':900000,'1h':3600000};
 const contracts=new Set(['BTCUSDT','BNBUSDT','SOLUSDT','HYPEUSDT','ZECUSDT']);
@@ -18,13 +20,15 @@ export function startBinanceDesk(symbol,interval,onUpdate){
   const width=Object.hasOwn(widths,interval)&&widths[interval],limit=interval==='15m'?680:128;
   const supported=Boolean(width)&&contracts.has(symbol);
   let state={symbol,interval,source:'Binance',sourceId:'binance-usdm',market:'perpetual',
-    price:null,lastAt:null,markPrice:null,markAt:null,chartAt:null,candles:[],status:supported?'loading':'unsupported',transport:null};
+    price:null,lastAt:null,markPrice:null,markAt:null,chartAt:null,candles:[],archiveCandles:[],dayTicker:null,status:supported?'loading':'unsupported',transport:null};
   onUpdate({...state});
   if(!supported)return ()=>{};
   const name=symbol.toLowerCase(), kline=name+'@kline_'+interval,mark=name+'@markPrice@1s';
-  const streamUrl=stream+kline+'/'+mark,params='?symbol='+encodeURIComponent(symbol);
+  const ticker=name+'@ticker';
+  const streamUrl=stream+[kline,mark,...(interval==='15m'?[ticker]:[])].join('/'),params='?symbol='+encodeURIComponent(symbol);
   const acs=new Set(), after={klines:0,last:0,mark:0}, busy=new Set();
   let socket=null,retryAt=0,attempt=0,openedAt=0,lastWire=0,lastWireBar=0,stopped=false,gotHistory=false;
+  let archiveBusy=false,nextArchive=Date.now()+2400;
   let lastWsBarTime=0,lastWsEvent=0,lastTradeId=-1,lastTradeBucket=0;
   const emit=()=>{
     if(stopped)return;
@@ -41,6 +45,31 @@ export function startBinanceDesk(symbol,interval,onUpdate){
   function marked(price,at) {
     if(!positive(price)||!fresh(at,Date.now())||at<(state.markAt||0))return false;
     state.markPrice=price;state.markAt=at;return true;
+  }
+  function updateDayTicker(d) {
+    const asOf=d.C, open=+d.o, high=+d.h, low=+d.l, close=+d.c, changePercent=Number(d.P);
+    if(!fresh(asOf,Date.now()) || asOf<(state.dayTicker?.asOf||0) ||
+       ![open,high,low,close].every(positive) || high<Math.max(open,close) ||
+       low>Math.min(open,close) || !Number.isFinite(changePercent) || d.P==null || d.P==='')return false;
+    state.dayTicker={asOf,open,high,low,close,changePercent};
+    return true;
+  }
+  // These completed candles may end before today's first received trade. Keep
+  // them separate from the feed timestamps used to qualify simulated orders.
+  async function recoverArchive(now) {
+    if(archiveBusy || gotHistory || now<nextArchive)return;
+    archiveBusy=true;
+    try {
+      const bars=await latestBinanceArchive(symbol,interval,limit);
+      if(stopped || !bars.length)return;
+      const archiveEnd=bars.at(-1).time+width;
+      nextArchive=archiveEnd>=Math.floor(now/day)*day ? Math.floor(now/day)*day+day : now+300000;
+      if(bars.at(-1).time!==state.archiveCandles.at(-1)?.time){
+        state.archiveCandles=bars;
+        emit();
+      }
+    }catch{nextArchive=Date.now()+60000;}
+    finally{archiveBusy=false;}
   }
   function validBucket(t,now){return t%width===0&&t<=now+3000&&t+width>=now-16000;}
   function addLiveBar(b,eventTime){
@@ -98,6 +127,9 @@ export function startBinanceDesk(symbol,interval,onUpdate){
       if(obj.stream===mark&&d.e==='markPriceUpdate'&&marked(+d.p,time)){
         lastWire=Date.now();attempt=0;emit();return;
       }
+      if(interval==='15m'&&obj.stream===ticker&&d.e==='24hrTicker'&&updateDayTicker(d)){
+        lastWire=Date.now();attempt=0;emit();return;
+      }
       const k=d.k;
       if(obj.stream!==kline||d.e!=='kline'||k?.s!==symbol||k.i!==interval||+k.T-+k.t!==width-1)return;
       const b=candle(k.t,k.o,k.h,k.l,k.c,k.v);if(!addLiveBar(b,time))return;
@@ -114,16 +146,12 @@ export function startBinanceDesk(symbol,interval,onUpdate){
     if(stopped||busy.has(type)||after[type]>Date.now())return;
     busy.add(type);const ac=new AbortController();acs.add(ac);
     const requestedAt=Date.now(),timer=setTimeout(()=>ac.abort(),6500);
-    let wait=delay;
     try{
-      const response=await fetch(rest+url,{cache:'no-store',credentials:'omit',signal:ac.signal,redirect:'error'});
-      if(!response.ok){
-        if(response.status===429||response.status===418)wait=Math.max(60000,Number(response.headers.get('Retry-After')||0)*1000);
-        return;
-      }
+      const response=await marketFetch(rest+url,{cache:'no-store',credentials:'omit',signal:ac.signal,redirect:'error'});
+      if(!response.ok)return;
       const data=await response.json();
       if(!stopped&&online()&&apply(data,requestedAt))emit();
-    }catch{}finally{clearTimeout(timer);busy.delete(type);acs.delete(ac);after[type]=Date.now()+wait;}
+    }catch{}finally{clearTimeout(timer);busy.delete(type);acs.delete(ac);after[type]=Date.now()+delay;}
   }
   function pump(){
     if(stopped)return;
@@ -131,6 +159,7 @@ export function startBinanceDesk(symbol,interval,onUpdate){
     if(!online()){if(socket)detach(false);if(state.status!=='offline')emit();return;}
     if(socket&&now-(lastWire||openedAt)>18000)detach();
     connect();
+    void recoverArchive(now);
     if(!gotHistory||now-lastWireBar>5000){
       const n=gotHistory?3:limit;
       void poll('klines','/fapi/v1/klines'+params+'&interval='+interval+'&limit='+n,mergeHistory,4000);

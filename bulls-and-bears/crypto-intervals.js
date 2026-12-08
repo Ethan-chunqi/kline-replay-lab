@@ -1,3 +1,5 @@
+import {marketFetch} from './binance-rest.js';
+import {binanceArchiveRange,latestBinanceArchive} from './binance-archive.js';
 import {perpetualSources,bitgetKlines,venueNames} from './perpetuals.js?v=20261122-market-v3';
 // Native USDT perpetual klines and exact, gap-checked aggregation of the live 15m feed.
 export const intervalMs = { '1m':60000, '15m': 900_000, '30m': 1_800_000, '1h': 3_600_000, '1d': 86_400_000 };
@@ -19,7 +21,7 @@ async function json(url, signal) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 6500);
   try {
-    const response = await fetch(url, { credentials: 'omit', signal: signal ? AbortSignal.any([signal,abort.signal]) : abort.signal });
+    const response = await marketFetch(url, { credentials: 'omit', signal: signal ? AbortSignal.any([signal,abort.signal]) : abort.signal });
     if (!response.ok) throw new Error('Market data request failed');
     return await response.json();
   } finally { clearTimeout(timer); }
@@ -83,6 +85,14 @@ async function nativeBars(state, interval, start, end, count, signal) {
       return barsFrom(raw.result.list.slice().reverse(), intervalMs[interval]);
     } catch { /* Fallback host belongs to the same exchange and contract. */ }
   }
+  signal?.throwIfAborted();
+  if (binance) {
+    const width = intervalMs[interval];
+    const first = start ?? Math.floor(end / width) * width - (count - 1) * width;
+    const bars = await binanceArchiveRange(symbol, interval, first, end);
+    signal?.throwIfAborted();
+    return bars;
+  }
   throw new Error('Historical candlesticks unavailable');
 }
 
@@ -97,19 +107,31 @@ function bundledDays(state, suffix = '') {
 
 async function currentDays(state) {
   const liveDays = rolled(state.candles, day);
-  if (!liveDays.length) throw new Error('Daily history unavailable');
+  if (!liveDays.length) {
+    if (state.sourceId === 'binance-usdm') return latestBinanceArchive(state.symbol, '1d', 365, state.asOf);
+    throw new Error('Daily history unavailable');
+  }
   const from = liveDays[0].time;
   function combine(days) {
     const history = days.filter(b => b.time < from);
     if (history.length < 30 || history.at(-1).time + day !== from) return null;
     return history.concat(liveDays).slice(-365);
   }
+  let saved;
   try {
-    const cached = combine(await bundledDays(state));
+    saved = await bundledDays(state);
+    const cached = combine(saved);
     if (cached) return cached;
   } catch { /* Use the venue when the static daily history is absent or too old. */ }
   const key = [state.symbol, state.sourceId, 'daily', from].join('/');
-  const days = await memo(key, () => nativeBars(state, '1d', null, from - 1, 365));
+  const days = await memo(key, async () => {
+    const next = saved?.length ? saved.at(-1).time + day : null;
+    if (state.sourceId === 'binance-usdm' && next && next < from && from - next < 335 * day && saved.length >= 30) {
+      const gap = await nativeBars(state, '1d', next, from - 1, (from - next) / day);
+      if (gap.length === (from - next) / day && gap[0].time === next) return saved.concat(gap);
+    }
+    return nativeBars(state, '1d', null, from - 1, 365);
+  });
   const result = combine(days);
   if (!result) throw new Error('Daily history has a gap');
   return result;
@@ -265,7 +287,7 @@ function boundedPromise(map,key,limit,build) {
 async function readYearArchive(state) {
   const id = state.symbol+'-'+state.sourceId;
   return boundedPromise(archiveCache,id,3,async () => {
-    const response = await fetch(new URL('./year/crypto/'+id+'.json.gz',import.meta.url), {
+    const response = await marketFetch(new URL('./year/crypto/'+id+'.json.gz',import.meta.url), {
       credentials:'omit',signal:AbortSignal.timeout(15000),
     });
     if (!response.ok) throw new Error('Annual archive unavailable');
@@ -379,7 +401,7 @@ const minuteCache=new Map();
 async function minuteFile(state,name) {
   return boundedPromise(minuteCache,[state.symbol,state.sourceId,name].join('/'),28,async()=>{
     const path='./minutes/'+state.symbol+'-'+state.sourceId+'-'+name+'.json.gz';
-    const r=await fetch(new URL(path,import.meta.url),{credentials:'omit',signal:AbortSignal.timeout(10000)});
+    const r=await marketFetch(new URL(path,import.meta.url),{credentials:'omit',signal:AbortSignal.timeout(10000)});
     if(!r.ok)throw Error('Missing minute archive');
     const bytes=await r.arrayBuffer(),head=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength));
     const stream=new Blob([bytes]).stream();
@@ -399,6 +421,10 @@ async function latestMinutes(state) {
         const candles=await nativeBars(state,'1m',null,end,180);
         if(candles.at(-1).time<=end && end-candles.at(-1).time<=minute+12000)return candles;
       } catch { /* A same-venue saved capture is an explicitly dated fallback. */ }
+    }
+    if (state.sourceId === 'binance-usdm') {
+      try { return await latestBinanceArchive(state.symbol,'1m',180,end); }
+      catch { /* Last resort for offline clients is the same-contract site bundle. */ }
     }
     const saved=await minuteFile(state,'recent');
     return saved.filter(b=>b.time<=end).slice(-180);
@@ -433,11 +459,19 @@ async function minuteDay(state,selected,signal) {
   if(!candles.length || candles[0].time!==start || candles.at(-1).time+minute<end ||
      (!closed && state.status==='live')) {
     try {candles=await boundedPromise(minuteCache,key,28,download);}
-    catch(error){if(!candles.length)throw error;}
+    catch(error){
+      if (!candles.length && !selected && state.sourceId === 'binance-usdm') {
+        signal?.throwIfAborted();
+        // Only the default view can fall back to another date. Display that actual UTC day.
+        candles=await latestBinanceArchive(state.symbol,'1m',1440,Math.floor(state.asOf/day)*day-1);
+      }
+      if(!candles.length)throw error;
+    }
   }
   signal?.throwIfAborted();
+  const shown=new Date(candles[0].time).toISOString().slice(0,10);
   return {symbol:state.symbol,sourceId:state.sourceId,source:venueNames[state.sourceId],candles,interval:'1m',
-    coverage:'day',dateRange:{first:'2026-01-01',last,selected:date},asOf:Math.min(state.asOf,candles.at(-1).time+minute-1)};
+    coverage:'day',dateRange:{first:'2026-01-01',last,selected:shown},asOf:Math.min(state.asOf,candles.at(-1).time+minute-1)};
 }
 
 const sharePrefixContracts=new Set(['SOLUSDT/binance-usdm','SOLUSDT/bybit-linear','BGBUSDT/bitget-usdt']);

@@ -1,4 +1,4 @@
-import {getCryptoBars,shareCycleBars,intervalMs} from './crypto-intervals.js?v=20261122-share';
+import {getCryptoBars,shareCycleBars,intervalMs} from './crypto-intervals.js?v=20261208-history';
 import {captureEquityFrame,loadEquityWindow} from './equities/feed.js?v=20261122-frozen-equity';
 import {captureFutureFrame} from './futures/feed.js?v=20261122-frozen-future';
 import {loadEquityYear} from './equities/year.js?v=20261122-market-v3';
