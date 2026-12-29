@@ -88,10 +88,21 @@ def sina_quarters(info, start, as_of):
     return [found[t] for t in sorted(found)]
 
 
+def yahoo_floor(interval):
+    # Yahoo measures age in elapsed time. Local midnight can exceed the
+    # rolling limit across a DST change. Leave an hour for retries and skew.
+    days = {'1m': 30, '5m': 60, '15m': 60, '1h': 730}[interval]
+    now = dt.datetime.now(dt.timezone.utc)
+    return int(now.timestamp()) - days * 86400 + 3600
+
+
 def yahoo_window(info, interval, start, as_of):
     zone = zone_for(info)
-    rec = yahoo(info, {'interval': interval, 'period1': start, 'period2': as_of + 1,
-                       'includePrePost': 'false'})
+    try:
+        rec = yahoo(info, {'interval': interval, 'period1': start, 'period2': as_of + 1,
+                           'includePrePost': 'false'})
+    except RuntimeError as exc:
+        raise RuntimeError(f'Yahoo {interval} period1={start} period2={as_of + 1}: {exc}') from exc
     periods = rec['meta'].get('tradingPeriods', [])
     if isinstance(periods, dict):
         periods = periods.get('regular', [])
@@ -137,10 +148,8 @@ def yahoo_window(info, interval, start, as_of):
 
 
 def yahoo_series(info, interval, start, as_of):
-    now = dt.datetime.now(dt.timezone.utc)
     zone = zone_for(info)
-    limit = 29 if interval=='1m' else 59 if interval=='15m' else 729
-    start = max(start,midnight(now.astimezone(zone).date()-dt.timedelta(days=limit),zone))
+    start = max(start, yahoo_floor(interval))
     if start > as_of:
         return []
     if interval=='1m':
@@ -161,8 +170,9 @@ def yahoo_series(info, interval, start, as_of):
         lower = max(start,midnight(day-dt.timedelta(days=1),zone))
         upper = min(as_of,midnight(day+dt.timedelta(days=2),zone)-1)
         narrow, short_missing = yahoo_window(info,interval,lower,upper)
-        if day in short_missing and (dt.datetime.now(zone).date()-day).days<59:
-            fine,_ = yahoo_window(info,'5m',lower,upper)
+        fine_start = max(lower, yahoo_floor('5m'))
+        if day in short_missing and fine_start <= min(upper, midnight(day, zone)):
+            fine,_ = yahoo_window(info,'5m',fine_start,upper)
             combined = aggregate([fine[t] for t in sorted(fine) if date_of(t,zone)==day],15 if interval=='15m' else 60,info)
             close=midnight(day,zone)+16*3600
             width=900 if interval=='15m' else 3600
@@ -243,7 +253,13 @@ def write(info, args):
         source_id = 'yahoo-chart'
         lower = max(start, previous.get('1h',[[start]])[-1][0]-14*86400) if previous.get('1h') else start
         hourly = merge_archive(previous.get('1h',[]), yahoo_series(info,'1h',lower,as_of), start)
-        quarters = merge_archive(previous.get('15m',[]),yahoo_series(info,'15m',start,as_of),start)
+        # As with hourly bars, only refetch the overlap. Long Yahoo responses
+        # can reintroduce pre-split prices into already adjusted history.
+        old = previous.get('15m', [])
+        lower = max(start, old[-1][0] - 14 * 86400) if old else start
+        quarters = merge_archive(old, yahoo_series(info, '15m', lower, as_of), start)
+        if old and quarters and quarters[0][0] > old[0][0]:
+            raise ValueError(f'{symbol}: conflicting 15m prices would truncate the archive')
     minute_source = state.get('minuteSourceId')
     if not minute_source or not state.get('minutes'):
         raise ValueError(f'{symbol}: missing latest minute bars')
@@ -270,6 +286,15 @@ def write(info, args):
     raw_bars = {'1d':daily,'15m':quarters,'1m':minutes}
     if hourly:
         raw_bars['1h'] = hourly
+    if info['region'] == 'us':
+        # A nonempty merge may contain only old bars after an empty response.
+        expected = date_of(as_of, zone)
+        for interval, rows in raw_bars.items():
+            if date_of(rows[-1][0], zone) != expected:
+                raise ValueError(f'{symbol}: {interval} does not reach snapshot session {expected}')
+        for interval, key in [('1m', 'minutes'), ('15m', 'intraday')]:
+            if raw_bars[interval][-1][0] < state[key][-1][0] <= as_of:
+                raise ValueError(f'{symbol}: {interval} ends before the snapshot candles')
     day_keys = {date_of(r[0], zone) for r in daily}
     coverage = {}
     for interval, rows in [('1m',minutes),('1d',daily),('15m',quarters),('30m',quarters),('1h',hourly or quarters)]:
@@ -318,6 +343,8 @@ if __name__=='__main__':
     cli.add_argument('--workers',type=int,default=3)
     args=cli.parse_args()
     universe=[i for i in CATALOG if (not args.symbols or i['symbol'] in args.symbols) and (not args.region or i['region']==args.region or (args.region=='asia' and i['region'] in ('cn','kr')))]
+    if not universe:
+        cli.error('No matching instruments')
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         jobs={pool.submit(write,i,args):i['symbol'] for i in universe}
         failures=[]

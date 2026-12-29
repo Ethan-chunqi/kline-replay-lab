@@ -44,7 +44,7 @@ jobs:
           esac
           python3 site/bulls-and-bears/scripts/update_equities.py --output latest/quotes --incremental "${region[@]}"
       - name: Extend equity candle archives after the close
-        if: (success() || failure()) && (github.event_name != 'schedule' || startsWith(github.event.schedule, '44 '))
+        if: github.event_name != 'schedule' || startsWith(github.event.schedule, '44 ')
         shell: bash
         run: |
           region=()
@@ -55,17 +55,18 @@ jobs:
           python3 site/bulls-and-bears/scripts/update_equity_year.py --snapshots latest/quotes --output latest/quotes/year "${region[@]}"
       - name: Refresh CFFEX index futures
         id: cffex
-        if: (success() || failure()) && github.event.schedule != '7,22,37,52 13-22 * * 1-5' && github.event.schedule != '44 22 * * 1-5'
+        if: github.event.schedule != '7,22,37,52 13-22 * * 1-5' && github.event.schedule != '44 22 * * 1-5'
         shell: bash
         run: |
           if [ -f site/bulls-and-bears/scripts/update_index_futures.py ]; then
             python3 site/bulls-and-bears/scripts/update_index_futures.py --output latest/quotes/futures
           fi
       - name: Extend verified CFFEX delivery-month archives after the close
-        if: (success() || failure()) && steps.cffex.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '44 7 * * 1-5')
+        if: steps.cffex.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '44 7 * * 1-5')
         run: python3 site/bulls-and-bears/scripts/build_future_year.py --snapshots latest/quotes/futures/data --output latest/quotes/year/futures
       - name: Publish verified symbol files
-        if: success() || failure()
+        # The refresh scripts can write some symbols before returning an error.
+        if: success()
         working-directory: latest
         run: |
           git add quotes/
